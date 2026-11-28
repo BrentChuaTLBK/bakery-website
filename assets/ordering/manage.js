@@ -14,6 +14,7 @@ import { renderNewsletterPromos } from './newsletter-promos.js?v=vouchers-1';
 import { prepareProductImage, productImageAccept } from './product-image.js?v=mobile-product-photos-20261022-1';
 import { api, auth, ready, configured, money, escapeHtml, manilaDate, formatDate, toast, upload, websiteVisitorStats } from './client.js?v=approved-20261002-1';
 import { prepareOrderSave, normalizeOrderEditReason } from './order-edit-save.js?v=custom-confirmation-1';
+import { deliveryDateReview } from './delivery-date-confirmation.js?v=closed-delivery-date-20261129';
 import { confirmOrderTotalChange } from './order-edit-confirmation.js?v=custom-confirmation-1';
 import { socialContactMessage } from './checkout-fields.js?v=social-contact-1';
 import { displayPaymentStatus, fulfillmentStatus, matchesFulfillmentStatus, isActiveFulfillment, isPaymentClosed, needsPaymentReview } from './refund-status.js?v=website-editor-20261127';
@@ -43,7 +44,7 @@ import { mountPartyPackageManager } from './party-package-manager.js?v=brand-202
 import { mountOrderPhotos, orderPhotosMarkup } from './order-photos.js?v=order-workflow-20261113';
 import {mountCalendar} from './calendar-manager.js?v=unpaid-calendar-20261127';
 import {mountProduction} from './production-manager.js?v=production-summary-20261015';
-import {mountPOS} from './pos-manager.js?v=website-editor-20261127';
+import {mountPOS} from './pos-manager.js?v=closed-delivery-date-20261129';
 import {salesSource,deliveryStatusText,posOrderUrl} from './pos.js?v=refund-cancel-20261120';
 
 const $ = (selector, scope = document) => scope.querySelector(selector);
@@ -1580,29 +1581,34 @@ async function submitForm(form) {
       const original = activeOrder;
       const reason = editDraft.reason;
       const submitted = stable({ changes, reason });
+      const isCurrent = () => {
+        if (!form.isConnected || !modal.open || activeOrder?.id !== original.id || activeOrder.revision !== original.revision) return false;
+        captureEdit();
+        return stable({ changes: editChanges(), reason: editDraft.reason }) === submitted;
+      };
+      const reviewDate = deliveryDateReview(editDraft, {parentDialog: modal, isCurrent});
+      const idempotencyKey = uid();
       // Hold this form steady during the server check; restore each control afterward.
       const controls = [...form.elements].map(control => [control, control.disabled]);
       controls.forEach(([control]) => { control.disabled = true; });
       try {
-        const payload = await prepareOrderSave({
-          order: original, changes, reason, idempotencyKey: uid(),
-          preview: request => api('preview_edit_order', request),
-          isCurrent: () => {
-            if (!form.isConnected || !modal.open || activeOrder.id !== original.id || activeOrder.revision !== original.revision) return false;
-            captureEdit();
-            return stable({ changes: editChanges(), reason: editDraft.reason }) === submitted;
-          },
+        const payload = await reviewDate(approval => prepareOrderSave({
+          order: original, changes, reason, idempotencyKey,
+          preview: request => api('preview_edit_order', {...request, ...approval}),
+          isCurrent,
           onPreview: checked => {
             $('#edit-totals').innerHTML = totals({ ...original, ...checked });
             $('#edit-save-notice').innerHTML = `${checked.method === 'delivery' && checked.delivery_zone_description ? `<section class="detail-section"><h3>Delivery notes${checked.delivery_zone_name ? ` · ${esc(checked.delivery_zone_name)}` : ''}</h3><p class="zone-description">${esc(checked.delivery_zone_description)}</p></section>` : ''}`;
           },
           confirmTotalChange: details => confirmOrderTotalChange(details, { money, parentDialog: modal }),
+        }));
+        const saved = payload && await reviewDate(async approval => {
+          await updateActive('edit_order', {...payload, ...approval});
+          return true;
         });
-        if (!payload) {
+        if (!saved && isCurrent()) {
           $('#edit-save-notice').insertAdjacentHTML('beforeend', '<p class="notice">Changes have not been saved. You can keep editing or go back to the order.</p>');
-          break;
         }
-        await updateActive('edit_order', payload);
       } catch (error) {
         if (error.message?.includes('Prices changed since the amendment preview')) throw new Error('Prices or delivery details changed while saving. Click Save changes again to check the latest total.');
         throw error;
