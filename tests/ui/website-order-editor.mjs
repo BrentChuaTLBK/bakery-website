@@ -32,6 +32,87 @@ async function memberPage(user, width) {
   return {page, context};
 }
 
+async function closedDeliveryScenarios(product, date, width) {
+  const owner = h.ids.owner;
+  const setClosed = closed => t.run(() => h.api('save_settings', {settings:{delivery_blocked_dates:closed ? [date] : []}}, owner));
+  const zone = await h.api('save_zone', {zone:{name:'Test delivery area', localities:['Sample city'], fee_cents:1500, active:true}}, owner);
+  const original = await h.action('approve_payment', await h.proof(await h.api('create_order', h.checkout(product, date))));
+  const {page, context} = await memberPage(owner, width);
+  const prompt = page.getByRole('dialog', {name:'Use this closed delivery date?'});
+  const useDate = prompt.getByRole('button', {name:'Use this date'});
+  const cancel = prompt.getByRole('button', {name:'Keep editing'});
+  const formattedDate = new Intl.DateTimeFormat('en-PH', {timeZone:'Asia/Manila', month:'short', day:'numeric', year:'numeric'}).format(new Date(date+'T12:00:00+08:00'));
+  try {
+    await setClosed(true);
+    await page.goto(origin+'/manage.html');
+    await selectDashboardSection(page, 'orders');
+    await page.locator('[data-order-row="'+original.id+'"]').getByRole('button', {name:original.reference, exact:true}).click();
+    const dialog = page.locator('#admin-dialog');
+    await dialog.getByRole('button', {name:'Edit order', exact:true}).click();
+    const form = dialog.locator('[data-form="order-edit"]');
+    await form.locator('[name=method]').selectOption('delivery');
+    await form.locator('[name=recipient_name]').fill('Sample recipient');
+    await form.locator('[name=recipient_phone]').fill('09171234567');
+    await form.locator('[name=locality]').selectOption(zone.localities[0]);
+    await form.locator('[name=line1]').fill('Test delivery address');
+    const save = form.getByRole('button', {name:'Save changes', exact:true});
+    await save.click();
+    await prompt.waitFor();
+    assert.ok((await prompt.innerText()).includes(formattedDate));
+    await cancel.click();
+    assert.equal(await form.locator('[name=line1]').inputValue(), 'Test delivery address');
+    assert.equal((await t.run(() => h.order(original.id))).revision, original.revision);
+    await save.click();
+    await useDate.click();
+    const totals = page.getByRole('dialog', {name:'Confirm order changes'});
+    await totals.getByRole('button', {name:'Confirm and save'}).click();
+    await dialog.getByRole('button', {name:'Edit order', exact:true}).waitFor();
+    const saved = await t.run(() => h.order(original.id));
+    assert.equal(saved.method, 'delivery');
+    assert.equal(saved.fulfillment_date, date);
+    assert.equal(saved.revision, original.revision + 1);
+    assert.equal(saved.payment_status, 'paid');
+    assert.equal(saved.delivery_cents, zone.fee_cents);
+    await dialog.locator('#dialog-close').click();
+
+    // Close the date after review to exercise both stages of a new POS order.
+    await setClosed(false);
+    await selectDashboardSection(page, 'pos');
+    await page.locator('[data-source=direct_message]').click();
+    await page.locator('[data-pos=add][data-id="'+product.id+'"]').click();
+    await page.getByRole('button', {name:'Add to order', exact:true}).click();
+    if (width < 760 && await page.locator('[data-pos=mobile-basket]').isVisible()) await page.locator('[data-pos=mobile-basket]').click();
+    const sale = page.locator('#pos-sale-form');
+    await sale.locator('[name=method]').selectOption('delivery');
+    const picker = sale.locator('.accounting-date-picker').filter({has:page.locator('input[name=fulfillment_date]')});
+    await picker.locator('summary').click();
+    while (await picker.getAttribute('data-month') < date.slice(0, 7)) await picker.getByRole('button',{name:'Next month'}).click();
+    await picker.locator('[data-date-value="'+date+'"]').click();
+    const review = page.getByRole('button', {name:'Review order', exact:true});
+    const create = page.getByRole('button', {name:'Create direct order', exact:true});
+    const count = () => t.run(() => h.scalar("select count(*)::int from tlb.orders"));
+    const before = await count();
+    await review.click();
+    await create.waitFor();
+    await setClosed(true);
+    await create.click();
+    await cancel.click();
+    await review.waitFor();
+    assert.equal(await sale.locator('[name=fulfillment_date]').inputValue(), date);
+    assert.equal(await count(), before);
+    await review.click();
+    await useDate.click();
+    await create.click();
+    await page.locator('#pos-manager[data-screen=receipt]').waitFor();
+    assert.equal(await count(), before + 1);
+    assert.deepEqual((await t.run(() => h.api('catalog'))).settings.delivery_blocked_dates, [date]);
+    console.log(`PASS ${engine} ${width}px: closed delivery popup, cancel and confirm in website and POS editors, date closed after review`);
+  } finally {
+    await context.close();
+    await setClosed(false);
+  }
+}
+
 try {
   const staff = h.ids.staff;
   const originalSettings = (await h.api('admin_bootstrap', {}, h.ids.owner)).settings;
@@ -149,6 +230,8 @@ try {
     await context.close();
     console.log(`PASS ${engine} ${width}px: website editor panes, product search and options, preserved draft, verified save, and expired payment labels and filters`);
   }
+
+  await closedDeliveryScenarios(tart, date, engine === 'webkit' ? 430 : 1440);
 
   const customer = await memberPage(null,390);
   const expiredLink = new URL(origin+'/shop.html');

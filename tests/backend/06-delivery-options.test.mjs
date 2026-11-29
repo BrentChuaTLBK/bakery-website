@@ -95,6 +95,63 @@ export default async function ({ db, check, state }) {
     assert.equal((await api('create_order', delivery(product, date))).method, 'delivery');
   })();
 
+  await check('closed delivery dates require per-date confirmation on staff edits and direct sales and stay closed at checkout', async () => {
+    const {product, date} = await fixture(6);
+    const other = await h.day(31);
+    const original = await action('approve_payment', await proof(await api('create_order', checkout(product, date))));
+    const address = delivery(product, date).address;
+    const changes = {method:'delivery', address, recipient:delivery(product, date).recipient};
+    const confirmed = {confirmed_delivery_date:date};
+    const closed = error => error.code === 'TLB01';
+    const pos = {source:'direct_message', method:'delivery', fulfillment_date:date, delivery_cents:0, items:[item(product)]};
+    await api('save_settings', {settings:{delivery_blocked_dates:[date, other]}}, ids.owner);
+    try {
+      const before = await counts();
+      for (const who of [null, ids.customer, ids.owner]) {
+        const cart = {...delivery(product, date), ...confirmed};
+        await assert.rejects(api('quote', cart, who), /closed to new delivery bookings/);
+        await assert.rejects(api('create_order', cart, who), /closed to new delivery bookings/);
+      }
+      await assert.rejects(action('preview_edit_order', original, {changes}), closed);
+      await assert.rejects(action('edit_order', original, {changes, reason:'Accept delivery', confirmed_delivery_date:other}), closed);
+      await assert.rejects(api('pos_quote', {...pos, confirmed_delivery_date:other}, ids.owner), closed);
+      await assert.rejects(api('pos_quote', {...pos, ...confirmed}, ids.staff), /owner can approve/);
+      await assert.rejects(api('preview_edit_order', {order_id:original.id, revision:original.revision, changes, ...confirmed}, ids.staff), /owner can approve/);
+      await assert.rejects(api('pos_quote', {...pos, ...confirmed, items:[item(product, 20)]}, ids.owner), /stock/i);
+      assert.deepEqual(await counts(), before);
+      assert.equal((await order(original.id)).revision, original.revision);
+      const preview = await action('preview_edit_order', original, {changes, ...confirmed});
+      const updated = await action('edit_order', original, {changes, ...confirmed, expected_quote:fullQuote(preview), reason:'Accept delivery'});
+      assert.equal(updated.revision, original.revision + 1);
+      assert.equal(updated.payment_status, 'paid');
+      assert.equal(updated.method, 'delivery');
+      assert.equal(updated.confirmed_delivery_date, undefined);
+      assert.equal((await action('preview_edit_order', updated, {changes:{items:[item(product, 2)]}})).method, 'delivery');
+      const quote = await api('pos_quote', {...pos, ...confirmed}, ids.owner);
+      const create = {...pos, expected_quote:quote, idempotency_key:randomUUID()};
+      await assert.rejects(api('pos_create_order', create, ids.owner), closed);
+      const direct = await api('pos_create_order', {...create, ...confirmed}, ids.owner);
+      assert.equal(direct.override_dates, false);
+      assert.equal((await api('pos_create_order', {...create, ...confirmed}, ids.owner)).id, direct.id);
+      await h.inventory(product, other, 6);
+      const edit = {...pos, fulfillment_date:other, order_id:direct.id, revision:direct.revision};
+      await assert.rejects(api('pos_preview_edit', {...edit, ...confirmed}, ids.owner), closed);
+      const moved = {...edit, confirmed_delivery_date:other};
+      const revised = await api('pos_preview_edit', moved, ids.owner);
+      const saved = await api('pos_update_order', {...moved, expected_quote:revised, idempotency_key:randomUUID()}, ids.owner);
+      assert.equal(saved.fulfillment_date, other);
+      assert.equal(await remaining(product, date), 5);
+      assert.deepEqual((await api('catalog')).settings.delivery_blocked_dates, [date, other]);
+      const today = await h.day(0);
+      const slow = await h.product({lead_days:4});
+      await api('save_settings', {settings:{delivery_blocked_dates:[today], pickup_blocked_dates:[today]}}, ids.owner);
+      await assert.rejects(api('pos_quote', {...pos, items:[item(slow)], fulfillment_date:today, confirmed_delivery_date:today}, ids.owner), /lead.time|production time|same.day/i);
+      await assert.rejects(api('pos_quote', {...pos, method:'pickup', fulfillment_date:today, confirmed_delivery_date:today}, ids.owner), /fulfillment date is closed/);
+    } finally {
+      await api('save_settings', {settings:{delivery_blocked_dates:[], pickup_blocked_dates:[]}}, ids.owner);
+    }
+  })();
+
   await check('nonproduction dates affect preparation without becoming fulfillment closures', async () => {
     const day = await h.day(40);
     const settings = (await api('catalog')).settings;
@@ -187,7 +244,12 @@ export default async function ({ db, check, state }) {
       (select data from tlb.settings where id) as settings`)).rows[0];
     const before = await snapshot();
     await db.exec(migration);
+    const dateConfirmation = await readFile(new URL('../../supabase/migrations/20261128172237_confirm_closed_delivery_date.sql', import.meta.url), 'utf8');
+    await db.exec(dateConfirmation.replace(/\r?\n/g, '\r\n'));
     assert.deepEqual(await snapshot(), before);
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      assert.equal(await h.scalar("select has_function_privilege($1,'tlb.require_delivery_date(date,jsonb,text)','execute')", [role]), false);
+    }
     assert.equal(await h.scalar("select has_function_privilege('anon','public.shop_api(text,jsonb,text)','execute')"), true);
     assert.equal(await h.scalar("select has_function_privilege('anon','tlb.calculate_quote(jsonb,uuid,uuid,boolean,timestamp with time zone)','execute')"), false);
     assert.equal(await h.scalar("select has_function_privilege('authenticated','tlb.calculate_quote(jsonb,uuid,uuid,boolean,timestamp with time zone)','execute')"), false);

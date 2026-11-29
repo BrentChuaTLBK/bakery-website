@@ -3,6 +3,7 @@ import {posAppMarkup,refreshPOSConnection} from './pos-app.js?v=pos-app-1';
 import {escapeHtml as esc,money,manilaDate} from './client.js?v=approved-20261002-1';
 import {accountingDatePicker,bindAccountingDates} from './accounting-date-picker.js?v=branded-calendars-1';
 import {confirmDialog} from './site-dialog.js?v=brand-20261001';
+import {deliveryDateReview} from './delivery-date-confirmation.js?v=closed-delivery-date-20261129';
 import {POS_METHODS,pesoCents,posEstimate,posItemVariations,posOrderUrl,salesSource,productsDue,deliveryStatusText} from './pos.js?v=refund-cancel-20261120';
 
 import {defaultPOSConfig,posPaymentFields,posCashView,posMethodsView} from './pos-register.js?v=approved-20261002-1';
@@ -21,7 +22,7 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
  let registerConfig=defaultPOSConfig(),cashSessions=[],cashEventId='',cashMode='',methodsDraft=null,registerDirty=false,registerPending=null;
  const paymentFields=total=>posPaymentFields(registerConfig,total);
  const openDrawer=id=>cashSessions.find(s=>s.event_id===id&&!s.closed_at);
- let pending=null,editing=null,submissionKey=crypto.randomUUID(),paymentKey=crypto.randomUUID();
+ let pending=null,editing=null,reviewedSale=null,submissionKey=crypto.randomUUID(),paymentKey=crypto.randomUUID();
  const editable=o=>o?.source==='direct_message'&&isActiveFulfillment(o)&&o.payment_status!=='under_review'&&o.delivery_payment_status!=='under_review';
  const $=selector=>root.querySelector(selector);
  const value=(form,name)=>form?.elements.namedItem(name)?.value?.trim()??'';
@@ -343,7 +344,7 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
   feedback=savedAction==='pos_cash_close'?'Cash session closed.':savedAction==='pos_cash_open'?'Shared cash session opened.':savedAction==='pos_payment_methods_save'?'POS payment methods saved.':'Cash movement recorded.';
   await refresh().catch(()=>{feedback+=' Refresh again to get the latest activity.'});
  }
- async function saved(o){receipt=o;editing=null;items=[];draft={};pending=null;submissionKey=crypto.randomUUID();paymentKey=crypto.randomUUID();screen='receipt';onOrderSaved?.(o);await refresh().catch(()=>{});render();}
+ async function saved(o){receipt=o;editing=null;items=[];draft={};pending=null;reviewedSale=null;submissionKey=crypto.randomUUID();paymentKey=crypto.randomUUID();screen='receipt';onOrderSaved?.(o);await refresh().catch(()=>{});render();}
  async function run(task){
   if(busy)return;
   const previousScreen=screen,previousSection=section,previousPane=mobilePane,fields=[...root.querySelectorAll('form input,form select,form textarea')].map(el=>({formId:el.form?.id,name:el.name,value:el.value,checked:el.checked}));
@@ -458,11 +459,26 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
     const session=openDrawer(cashEventId);if(!session)throw new Error('Refresh to find the open cash session.');
     await saveRegister(form.id==='pos-cash-close-form'?'pos_cash_close':'pos_cash_move',{session_id:session.id,revision:session.revision,note:value(form,'note'),...(form.id==='pos-cash-close-form'?{counted_cents:pesoCents(value(form,'counted'))}:{kind:value(form,'kind'),amount_cents:pesoCents(value(form,'amount'))})});
    }
-   else if(form.id==='pos-sale-form'){capture();const p=basePayload();if(p.email_notifications&&!p.buyer.email)throw new Error('Enter a client email or turn off email confirmations.');quote=await api(editing?'pos_preview_edit':'pos_quote',editing?{...p,order_id:editing.id,revision:editing.revision}:p);screen='review'}
+   else if(form.id==='pos-sale-form'){
+    const sale=basePayload();
+    if(sale.email_notifications&&!sale.buyer.email)throw new Error('Enter a client email or turn off email confirmations.');
+    const payload=editing?{...sale,order_id:editing.id,revision:editing.revision}:sale;
+    const snapshot=JSON.stringify(sale);
+    const isCurrent=()=>screen==='review' ? Boolean($('#pos-confirm-form')?.isConnected) :
+     form.isConnected&&JSON.stringify(basePayload())===snapshot;
+    const reviewDate=deliveryDateReview(sale,{isCurrent});
+    const preview=await reviewDate(approval=>api(editing?'pos_preview_edit':'pos_quote',{...payload,...approval}));
+    if(!preview||!isCurrent())return;
+    reviewedSale={payload,reviewDate};quote=preview;screen='review';
+   }
    else if(form.id==='pos-confirm-form'){
-    if(!pending)pending={...basePayload(),expected_quote:quote,idempotency_key:submissionKey,...(editing?{order_id:editing.id,revision:editing.revision,reason:value(form,'amendment_reason')||'N/A'}:value(form,'payment_state')==='paid'?{payment:readPayment(form,quote.total_cents)}:{})};
+    if(!pending)pending={...reviewedSale.payload,expected_quote:quote,idempotency_key:submissionKey,...(editing?{reason:value(form,'amendment_reason')||'N/A'}:value(form,'payment_state')==='paid'?{payment:readPayment(form,quote.total_cents)}:{})};
     const updating=Boolean(editing),editedId=editing?.id;
-    try{await saved(await api(updating?'pos_update_order':'pos_create_order',pending))}catch(e){
+    try{
+     const result=await reviewedSale.reviewDate(approval=>api(updating?'pos_update_order':'pos_create_order',{...pending,...approval}));
+     if(!result){pending=null;reviewedSale=null;quote=null;screen='sale';mobilePane='basket';return}
+     await saved(result);
+    }catch(e){
      // Resolve a potentially lost success response before allowing any edits.
      try{const found=await api(updating?'pos_find_edit':'pos_find_submission',{idempotency_key:submissionKey,...(updating?{order_id:editedId}:{})});if(found){await saved(found);return}pending=null}catch{}
      throw e;
