@@ -53,7 +53,7 @@ export async function api(action, payload = {}) {
     const now = new Date();
     const order = { ...structuredClone(payload), ...quote(payload),
       id: 'local-order', access_token: 'local-token', reference: 'LOCAL-CHECKOUT-TEST',
-      created_at: now.toISOString(), payment_deadline: new Date(now.getTime() + 15 * 60 * 1000).toISOString(),
+      created_at: now.toISOString(), payment_deadline: new Date(now.getTime() + 30 * 60 * 1000).toISOString(),
       payment_status: 'awaiting_payment', fulfillment_status: 'pending', history: [],
       ...${JSON.stringify(pickup)} };
     localStorage.setItem(fixtureKey, JSON.stringify(order));
@@ -135,11 +135,14 @@ try {
   };
 
   await page.goto(origin + '/shop.html', { waitUntil: 'networkidle' });
+  assert.equal(await page.locator('#product-grid > :first-child').getAttribute('id'), 'meet-elio');
+  assert.ok(await page.locator('#meet-elio + .shop-category [data-product]').count() > 0);
   await page.locator('#fulfillment-date').click();
   await page.locator(`[data-customer-date="${date}"]`).click();
   await page.locator('[data-product="nori"]').click();
   await page.locator('#add-to-cart').click();
   await page.locator('#checkout-button').click();
+  assert.match(await page.locator('#checkout-form').innerText(), /upload your receipt within 30 minutes/i);
   await field('buyer_name').fill('Local Buyer');
   await field('buyer_email').fill('buyer@example.test');
   await assertPickup('#checkout-form .pickup-text', Object.values(pickup));
@@ -159,6 +162,7 @@ try {
     await assertRejected('social_username', '   ');
     await field('social_username').fill('  ' + platform + '.user  ');
     await review();
+    assert.match(await page.locator('#checkout-dialog').innerText(), /Upload proof within 30 minutes after submission/);
     const request = (await calls('quote')).at(-1).payload;
     assert.equal(request.buyer.social_platform, platform);
     assert.equal(request.buyer.social_username, platform + '.user');

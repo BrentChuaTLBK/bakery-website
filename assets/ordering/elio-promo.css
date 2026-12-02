@@ -1,0 +1,30 @@
+.elio-shop-card {
+  display: grid;
+  grid-template-columns: 47% 1fr;
+  margin: 26px 0 30px;
+  overflow: hidden;
+  color: #3c271e;
+  background: #f7edde;
+  border: 1px solid #e5d6c1;
+  border-radius: 18px;
+}
+.elio-shop-image { min-height: 240px; position: relative; background: #e9ddc9; }
+.elio-shop-image img { display: block; width: 100%; height: 100%; position: absolute; object-fit: cover; object-position: center; }
+.elio-shop-copy { align-self: center; padding: clamp(22px,3vw,38px); }
+.elio-shop-copy .elio-overline { margin: 0 0 9px; color: #755238; font: 700 10px/1.5 Inter, sans-serif; letter-spacing: .13em; text-transform: uppercase; }
+.elio-shop-copy h3 { margin: 0 0 8px; color: #40291f; font: 400 clamp(34px,3.6vw,52px)/1.05 Georgia, serif; letter-spacing: -.045em; }
+.elio-shop-copy p { max-width: 35ch; margin: 0 0 17px; color: #634c3d; font-size: 14px; line-height: 1.55; }
+.elio-shop-link, .elio-paid-link { display: inline-flex; align-items: center; gap: .6em; min-height: 44px; font-weight: 700; }
+.elio-shop-link { padding: 8px 16px; border-radius: 9px; background: #503426; color: #fffaf2; text-decoration: none; font-size: 13px; }
+.elio-shop-link:hover { color: white; background: #382318; }
+.elio-shop-link:focus-visible, .elio-paid-link:focus-visible { outline: 3px solid #87542a; outline-offset: 3px; }
+.elio-paid-invitation { margin-top: 16px; padding-top: 16px; border-top: 1px solid #e8dccc; color: #604a39; }
+.elio-paid-invitation p { margin: 0; font-size: 13px; line-height: 1.5; }
+.elio-paid-link { color: #684229; font-size: 13px; text-underline-offset: 3px; text-decoration: underline; }
+@media(max-width: 640px) {
+  .elio-shop-card { grid-template-columns: 1fr; margin: 22px 0 26px; }
+  .elio-shop-image { aspect-ratio: 1.85; min-height: 0; }
+  .elio-shop-copy { padding: 21px 23px 23px; }
+  .elio-shop-copy h3 { font-size: 39px; }
+}
+@media print { .elio-shop-card, .elio-paid-invitation { display: none; } }

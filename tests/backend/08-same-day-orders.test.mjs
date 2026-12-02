@@ -168,7 +168,7 @@ export default async function ({ db, check, state }) {
       await assert.rejects(api('create_order', pickup), /Only 1 units/);
     })();
 
-    await check('same-day orders reserve shared stock once and keep the 15-minute proof and manual approval rules', async () => {
+    await check('same-day orders reserve shared stock once and keep the 30-minute proof and manual approval rules', async () => {
       const today = await h.day(0);
       const { product } = await fixture(2, { lead_days: 0, allow_same_day: true });
       await inventory(product, today, 2);
@@ -176,7 +176,7 @@ export default async function ({ db, check, state }) {
       assert.equal((await api('quote', payload)).earliest_date, today);
       const saved = await api('create_order', payload);
       assert.equal(saved.fulfillment_date, today);
-      assert.equal((Date.parse(saved.payment_deadline) - Date.parse(saved.created_at)) / 1000, 900);
+      assert.equal((Date.parse(saved.payment_deadline) - Date.parse(saved.created_at)) / 1000, 1800);
       assert.equal(await remaining(product, today), 1);
       assert.equal((await api('create_order', payload)).id, saved.id);
       assert.equal(await h.scalar("select count(*)::int from tlb.outbox where order_id=$1 and event_type='order_submitted'", [saved.id]), 1);
@@ -231,7 +231,7 @@ export default async function ({ db, check, state }) {
         assert.ok(updated.every(source => source.includes('TLB_PRODUCT_SAME_DAY_V1') && source.includes('\r\n')));
         assert.ok(updated[0].includes('TLB_CUSTOMER_BOOKING_CALENDAR_V1'));
         assert.ok(updated[0].includes('TLB_DELIVERY_OPTIONS_V1'));
-        assert.ok(updated[1].includes("submitted_at,submitted_at+interval '15 minutes'"));
+        assert.ok(updated[1].includes("submitted_at,submitted_at+interval '30 minutes'"));
         await db.exec(migration);
         assert.deepEqual(await Promise.all(signatures.map(definition)), updated);
         assert.deepEqual(await snapshot(), before);

@@ -102,7 +102,7 @@ export default async function ({ db, check, state }) {
       await inventory(product, window.last, 3);
       const accepted = await api('create_order', checkout(product, window.last));
       assert.equal(accepted.fulfillment_date, window.last);
-      assert.equal((Date.parse(accepted.payment_deadline) - Date.parse(accepted.created_at)) / 1000, 900);
+      assert.equal((Date.parse(accepted.payment_deadline) - Date.parse(accepted.created_at)) / 1000, 1800);
     })();
 
     await check('staff can preview and amend paid bookings beyond the customer horizon while preserving payment and stock', async () => {

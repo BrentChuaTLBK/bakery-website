@@ -46,7 +46,7 @@ export default async function ({ db, check, state }) {
     assert.equal(accepted.method, 'pickup');
     assert.equal(accepted.delivery_cents, 0);
     assert.equal(accepted.delivery_zone_description, '');
-    assert.equal((Date.parse(accepted.payment_deadline) - Date.parse(accepted.created_at)) / 1000, 900);
+    assert.equal((Date.parse(accepted.payment_deadline) - Date.parse(accepted.created_at)) / 1000, 1800);
     assert.equal(await remaining(fragile, date), 2);
     assert.equal(await remaining(regular, date), 2);
   })();
@@ -253,7 +253,7 @@ export default async function ({ db, check, state }) {
     assert.equal(await h.scalar("select has_function_privilege('anon','public.shop_api(text,jsonb,text)','execute')"), true);
     assert.equal(await h.scalar("select has_function_privilege('anon','tlb.calculate_quote(jsonb,uuid,uuid,boolean,timestamp with time zone)','execute')"), false);
     assert.equal(await h.scalar("select has_function_privilege('authenticated','tlb.calculate_quote(jsonb,uuid,uuid,boolean,timestamp with time zone)','execute')"), false);
-    assert.equal(await h.scalar("select position('submitted_at,submitted_at+interval ''15 minutes'',' in pg_get_functiondef('public.shop_api(text,jsonb,text)'::regprocedure))>0"), true);
+    assert.equal(await h.scalar("select position('submitted_at,submitted_at+interval ''30 minutes'',' in pg_get_functiondef('public.shop_api(text,jsonb,text)'::regprocedure))>0"), true);
     assert.equal(await h.scalar("select tlb.valid_contact_phone('Call Brent')"), false);
   })();
 }
