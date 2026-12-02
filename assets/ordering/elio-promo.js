@@ -11,9 +11,9 @@ export function elioShopCard() {
   return `<section class="elio-shop-card" id="meet-elio" aria-labelledby="meet-elio-title">
     <div class="elio-shop-image"><img src="assets/img/brands/elio-cheesecake-box.webp" alt="An open ELIO gift box with three square Basque cheesecakes" width="1648" height="1134" loading="lazy" decoding="async"></div>
     <div class="elio-shop-copy">
-      <p class="elio-overline">From the TLB Kitchen family</p>
+      <p class="elio-overline">By TLB Kitchen</p>
       <h3 id="meet-elio-title">Meet ELIO</h3>
-      <p>Our sister bakery makes little square Basque cheesecakes. Pick three flavors to share a box, or keep a favorite for yourself.</p>
+      <p>Explore our new ELIO page, dedicated to our creamiest Basque cheesecakes.</p>
       ${boxLink('shop_card', 'Explore ELIO’s boxes', 'elio-shop-link')}
     </div>
   </section>`;
