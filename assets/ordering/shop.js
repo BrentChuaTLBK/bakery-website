@@ -1,4 +1,4 @@
-import {elioShopCard,elioPaidInvitation} from './elio-promo.js?v=menu-first-20261202';
+import {elioShopCard,elioPaidInvitation} from './elio-promo.js?v=elio-page-intro-20261202';
 import { orderEmailMarkup, bindOrderEmail } from './order-email.js?v=order-email-layout-20261113';
 import {shopFeatureMarkup} from './website-content.js?v=brand-20261001';
 import {paymentProofAllowed,deliveryProofAllowed,paymentDue,deliveryStatusText} from './pos.js?v=refund-cancel-20261120';
