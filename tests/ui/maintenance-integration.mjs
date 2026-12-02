@@ -75,6 +75,7 @@ try{
   const {page,ctx}=await fixture(390);
   await page.goto(origin+'/shop.html#order=fixture-order&token=fixture-token');
   await page.getByRole('heading',{name:'Payment uploads paused',exact:true}).waitFor();
+  assert.equal(await page.getByRole('timer').count(),0);
   assert.equal(await page.locator('#proof-form').count(),0);assert.match(await page.locator('.order-layout').textContent(),/8 minutes remain/);
   await page.evaluate(delivery=>{
    window.fixture.status.active=true;window.fixture.status.uploads_paused=true;
@@ -85,6 +86,7 @@ try{
   assert.equal(await page.locator('#site-maintenance-screen').isVisible(),false,'Private order remains available');
   await page.evaluate(()=>{window.fixture.order.uploads_paused=false;window.fixture.status.active=false;window.fixture.status.uploads_paused=false;window.dispatchEvent(new CustomEvent('tlb-maintenance-change'));});
   await page.locator('#proof-form').waitFor();
+  assert.equal(await page.getByRole('timer').count(),delivery?0:1);
   if(delivery)await page.getByRole('heading',{name:'Pay your delivery fee',exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await ctx.close();console.log(`PASS ${delivery?'direct-order delivery':'website payment'} proof pause, protected time, private access and resume`);
