@@ -31,7 +31,7 @@ export default async function({db,check,state}){
   const timed=await h.api('create_order',h.checkout(product,date));
   const scheduled=await h.scalar('select to_jsonb(e) from tlb.calendar_events e where order_id=$1',[timed.id]);
   assert.equal(scheduled.desired.payment_status,'awaiting_payment');
-  assert.equal(await h.scalar('select extract(epoch from payment_deadline-created_at)::int from tlb.orders where id=$1',[timed.id]),900);
+  assert.equal(await h.scalar('select extract(epoch from payment_deadline-created_at)::int from tlb.orders where id=$1',[timed.id]),1800);
   const request={source:'direct_message',method:'pickup',fulfillment_date:date,override_dates:true,
    buyer:{name:'Direct unpaid fixture'},items:[{name:'Custom order',quantity:1,unit_price_cents:10000}],discount:{kind:'none'},email_notifications:false};
   const expected=await h.api('pos_quote',request,h.ids.owner);
