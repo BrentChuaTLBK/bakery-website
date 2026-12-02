@@ -1,9 +1,9 @@
 import {api,configured,escapeHtml as esc} from './client.js?v=approved-20261002-1';
+import {recordServerTime,serverNow as now} from './server-clock.js';
 
 const date=value=>value?new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}).format(new Date(value)):'';
 let current=null,pending=false,timer,countdownTimer,signature='',screenSignature='';
-let serverTime=NaN,receivedAt=0,checkedEnd=null,refreshFailed=false;
-const now=()=>Number.isFinite(serverTime)?serverTime+performance.now()-receivedAt:Date.now();
+let checkedEnd=null,refreshFailed=false;
 const reopening=()=>current?.active?Date.parse(current.ends_at):NaN;
 const cake=`<svg class="maintenance-cake" viewBox="0 0 128 92" fill="none" aria-hidden="true"><ellipse cx="64" cy="77" rx="48" ry="9" fill="#eee2d0"/><path d="M22 70c8 13 76 13 84 0" stroke="#b69160" stroke-width="1.5" stroke-linecap="round"/><path d="m33 41 47-10 17 15v23c-18 8-44 10-64 1Z" fill="#f0d7a9" stroke="#9e7547" stroke-width="1.5" stroke-linejoin="round"/><path d="m33 41 17 15 47-10-17-15Z" fill="#875333" stroke="#70412a" stroke-width="1.5" stroke-linejoin="round"/><path d="m50 56 1 20M41 62l3 1m18 0 3-1m13-3 3-1m4 8 3-1" stroke="#c59e69" stroke-width="1.5" stroke-linecap="round"/><path d="m44 40 9 5m10-7 8 5m8-6 7 5" stroke="#bb8650" stroke-width="3" stroke-linecap="round"/><path d="M52 26c-7-7 7-9 0-16m15 14c-7-7 7-9 0-16" stroke="#ba9464" stroke-width="1.5" stroke-linecap="round"/><path d="M102 22v10m-5-5h10M21 40v6m-3-3h6" stroke="#b58b53" stroke-width="1.5" stroke-linecap="round"/></svg>`;
 
@@ -75,7 +75,7 @@ async function refresh(){
  if(!configured||pending)return;pending=true;
  const button=document.querySelector('[data-maint-check]');if(button)button.disabled=true;
  try{
-  current=await api('site_status');serverTime=Date.parse(current.server_time);receivedAt=performance.now();refreshFailed=false;
+  current=await api('site_status');recordServerTime(current.server_time);refreshFailed=false;
   render();
  }catch{refreshFailed=true;updateCountdown();updateManualStatus();}
  finally{pending=false;const check=document.querySelector('[data-maint-check]');if(check)check.disabled=false;scheduleRefresh();}

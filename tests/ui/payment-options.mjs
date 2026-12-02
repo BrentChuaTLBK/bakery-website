@@ -18,16 +18,77 @@ export async function api(action,payload={}){
  window.paymentCalls.push({action,payload});const d=data();
  if(action==='admin_bootstrap')return {...d,role:window.fixtureRole};
  if(action==='catalog')return d;
+ if(action==='site_status' && location.hash.startsWith('#order=timed'))return {active:false,server_time:new Date(Date.now()-12*3600000).toISOString()};
+ if(action==='get_order' && payload.order_id==='timed'){
+  if(window.failTimerRead)throw Error('Offline fixture');
+  const expired=Date.now()-12*3600000>=Date.parse(originalOrder.payment_deadline);
+  return {...originalOrder,id:'timed',payment_status:window.proofSent?'under_review':'awaiting_payment',
+   fulfillment_status:expired&&!window.proofSent?'expired':'pending_confirmation'};
+ }
  if(action==='get_order'){const next={...originalOrder,...(payload.order_id==='new'?d.settings:{}),id:payload.order_id};if(window.proofSent)next.payment_status='under_review';if(window.legacyOrder)delete next.payment_options;if(payload.order_id==='refund')Object.assign(next,{refund_label:true,fulfillment_status:'cancelled',payment_status:'paid',method:'delivery',deferred_delivery:true,delivery_payment_status:'awaiting_payment',delivery_tracking_url:'https://example.test/courier'});if(payload.order_id==='dm')Object.assign(next,{source:'direct_message',payment_deadline:null,buyer:{},method:'delivery',address:{},recipient:{}});if(payload.order_id==='deferred')Object.assign(next,{source:'direct_message',deferred_delivery:true,payment_deadline:null,payment_status:'paid',fulfillment_status:'completed',method:'delivery',paid_amount_cents:31500,delivery_cents:1550,total_cents:33050,delivery_payment_status:window.proofSent?'under_review':'awaiting_payment'});if(payload.order_id==='popup')Object.assign(next,{source:'popup',payment_status:'paid',fulfillment_status:'completed',event_name:'Weekend booth',event_location:'QA mall',payment_method:'cash',cash_received_cents:40000,change_cents:8500});return next;}
  if(action==='save_settings'){if(window.failSave)throw Error('Payment options changed in another window.');await new Promise(r=>setTimeout(r,120));d.settings={...payload.settings,payment_options_revision:d.settings.payment_options_revision+1};localStorage.setItem('payment-fixture',JSON.stringify(d));return d.settings;}
  throw Error('Unexpected fixture action '+action);
 }
-export async function upload(file,opts){window.paymentCalls.push({action:'upload',opts});window.proofSent=true;return {};}
+export async function upload(file,opts){window.paymentCalls.push({action:'upload',opts});if(window.holdUpload)await new Promise(resolve=>{window.finishUpload=resolve;});window.proofSent=true;return {};}
 export async function websiteVisitorStats(){return {}};
 ${helpers}`);
 const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.webp':'image/webp','.woff2':'font/woff2'};
 await mkdir(out,{recursive:true});const results=[];
 const browser=await chromium.launch({executablePath:process.env.BROWSER_EXECUTABLE_PATH||undefined,headless:true});
+async function checkCountdown(page) {
+ const deadline = Date.parse(order.payment_deadline);
+ // The customer's phone is twelve hours ahead of the server.
+ const start = deadline + 12*3600000 - 303000;
+ await page.clock.install({time:new Date(start - 1000)});
+ await page.clock.pauseAt(new Date(start));
+ await page.goto('about:blank');
+ await page.goto(origin + '/shop.html#order=timed&token=fixture');
+ const clock = page.getByRole('timer');
+ await clock.waitFor();
+ assert.equal(await clock.textContent(), '05:03');
+ assert.ok(await clock.evaluate(el => el.closest('aside') === el.closest('.order-layout').firstElementChild));
+ const reference = page.locator('[name=payment_reference]');
+ await reference.fill('Receipt reference');
+ const orderReads = () => page.evaluate(() => window.paymentCalls.filter(c => c.action==='get_order').length);
+ const before = await orderReads();
+ await page.clock.runFor(4000);
+ assert.equal(await clock.textContent(), '04:59');
+ assert.equal(await page.locator('[data-countdown-status]').innerText(), 'Five minutes or less remaining.');
+ assert.equal(await reference.inputValue(), 'Receipt reference');
+ assert.ok(await reference.evaluate(el => document.activeElement === el));
+ assert.equal(await orderReads(), before, 'Ticks must not reload the order');
+ await page.reload();
+ await clock.waitFor();
+ assert.equal(await clock.textContent(), '04:59', 'Refresh keeps the saved deadline');
+ await page.clock.fastForward(58000);
+ // Simulate a sleeping phone whose monotonic clock stopped for four minutes.
+ await page.clock.setSystemTime(new Date(start + 4000 + 298000));
+ await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+ assert.equal(await clock.textContent(), '00:01');
+ await page.evaluate(() => {window.failTimerRead=true;});
+ await page.clock.runFor(1000);
+ await page.getByText('The deadline has passed. Use Refresh status to check your order.').waitFor();
+ assert.equal(await clock.textContent(), '00:00');
+ assert.ok(await page.locator('#proof-form [type=submit]').isDisabled());
+ await page.evaluate(() => {window.failTimerRead=false;document.querySelector('#refresh-order').click();});
+ await page.getByRole('heading',{name:'Payment window expired'}).waitFor();
+ assert.equal(await clock.count(), 0);
+
+ // A receipt sent before zero must finish before refreshing the server status.
+ await page.clock.setSystemTime(new Date(deadline + 12*3600000 - 1000));
+ await page.reload();
+ await clock.waitFor();
+ await page.locator('[name=proof]').setInputFiles(join(root,'assets/img/brands/Hat.png'));
+ await page.evaluate(() => {window.holdUpload=true;document.querySelector('#proof-form').requestSubmit();});
+ const duringUpload = await orderReads();
+ await page.clock.runFor(1000);
+ assert.equal(await clock.textContent(), '00:00');
+ assert.equal(await orderReads(), duringUpload);
+ await page.evaluate(() => window.finishUpload());
+ await page.getByRole('heading',{name:'Your payment is under review'}).waitFor();
+ assert.equal(await clock.count(), 0);
+ console.log('PASS pending payment clock, phone skew, refresh, deadline, offline recovery and in-flight receipt');
+}
 try{
  for(const [width,role] of [[1440,'owner'],[390,'owner'],[320,'owner'],[390,'staff']]){
   const context=await browser.newContext({viewport:{width,height:1000},serviceWorkers:'block'});
@@ -56,11 +117,13 @@ try{
   await page.locator('[name=proof]').setInputFiles(join(root,'assets/img/brands/Hat.png'));await page.locator('#proof-form button[type=submit]').click();await page.getByRole('heading',{name:'Your payment is under review'}).waitFor();assert.equal(await page.locator('[data-payment-options]').count(),0);
   await page.evaluate(()=>window.proofSent=false);
   await page.goto(origin+'/shop.html#order=dm&token=fixture');await page.locator('#proof-form').waitFor();assert.match(await page.locator('.order-layout').innerText(),/reservation stays active until our team cancels it/);
+  assert.equal(await page.getByRole('timer').count(),0);
   const calls=await page.evaluate(()=>window.paymentCalls.filter(c=>c.action==='get_order').length);await page.waitForTimeout(1300);assert.equal(await page.evaluate(()=>window.paymentCalls.filter(c=>c.action==='get_order').length),calls,'No one-second expiry polling for an order without a deadline');
   await page.goto(origin+'/shop.html#order=popup&token=fixture');await page.getByRole('heading',{name:'In-person sale & contact details'}).waitFor();assert.match(await page.locator('.order-layout').innerText(),/Weekend booth/);assert.equal(await page.locator('#proof-form').count(),0);assert.doesNotMatch(await page.locator('.order-layout').innerText(),/QA pickup address|Bring your order ID/);
   await page.goto(origin+'/shop.html#order=deferred&token=fixture');await page.getByRole('heading',{name:'Pay your delivery fee'}).waitFor();await page.locator('[data-payment-copy=amount]').click();assert.equal(await page.evaluate(()=>window.copiedText),'15.50');assert.match(await page.locator('.order-statuses').innerText(),/Products: Paid/);assert.doesNotMatch(await page.locator('.order-layout').innerText(),/Any agreed adjustment/);
   await page.locator('[name=proof]').setInputFiles(join(root,'assets/img/brands/Hat.png'));await page.locator('#proof-form button[type=submit]').click();await page.getByRole('heading',{name:'Delivery payment is under review'}).waitFor();
   const deliveryUpload=await page.evaluate(()=>window.paymentCalls.filter(c=>c.action==='upload').at(-1));assert.equal(deliveryUpload.opts.payment_stage,'delivery');assert.equal(deliveryUpload.opts.delivery_fee_cents,1550);assert.equal(await page.locator('#proof-form').count(),0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.equal(await page.getByRole('timer').count(),0);
   await page.goto(origin+'/shop.html#order=refund&token=fixture');
   await page.getByRole('heading',{name:'Order cancelled',exact:true}).waitFor();
   assert.deepEqual(await page.locator('.order-statuses .badge').allTextContents(),['Products: Paid','Cancelled','Refund marked']);
@@ -80,6 +143,7 @@ try{
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.goto(origin+'/shop.html#order=new&token=fixture');await page.locator('.payment-method').nth(3).waitFor();assert.equal(await page.locator('.payment-method').count(),4);await page.locator('.payment-method').nth(2).click();assert.equal(await page.locator('#payment-number').inputValue(),'000000000004');
   await page.goto(origin+'/shop.html#order=old&token=fixture');await page.locator('[data-payment-options]').waitFor();assert.equal(await page.locator('.payment-method').count(),3);
+  if(width===390&&role==='owner')await checkCountdown(page);
   assert.deepEqual(errors,[]);results.push({width,role,passed:true});console.log('PASS payment copy, receipt upload, editable methods, saved order snapshots: '+width);await context.close();
  }
 }finally{await browser.close();await writeFile(join(out,'results.json'),JSON.stringify(results,null,2));}

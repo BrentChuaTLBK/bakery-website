@@ -54,7 +54,7 @@ export async function api(action, payload = {}) {
     const order = { ...structuredClone(payload), ...quote(payload),
       id: 'local-order', access_token: 'local-token', reference: 'LOCAL-CHECKOUT-TEST',
       created_at: now.toISOString(), payment_deadline: new Date(now.getTime() + 30 * 60 * 1000).toISOString(),
-      payment_status: 'awaiting_payment', fulfillment_status: 'pending', history: [],
+      payment_status: 'awaiting_payment', fulfillment_status: 'pending_confirmation', history: [],
       ...${JSON.stringify(pickup)} };
     localStorage.setItem(fixtureKey, JSON.stringify(order));
     return structuredClone(order);
@@ -257,6 +257,7 @@ try {
   await page.locator('.order-title h1').waitFor();
   assert.equal((await calls('create_order')).length, 1);
   const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), fixtureKey);
+  assert.equal(await page.getByRole('timer').innerText(), '30:00');
   assert.equal(saved.buyer.social_platform, 'na');
   assert.equal(saved.buyer.social_username, 'N/A');
   assert.equal(saved.method, 'pickup');
