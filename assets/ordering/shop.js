@@ -10,13 +10,13 @@ import {renderOrderItemPhoto,bindOrderItemPhotos} from './order-item-photos.js?v
 import {copyOrderId} from './copy-order-id.js?v=short-order-id-1';
 import {catalogProductGroups,productCategoryIds} from './catalog-ordering.js?v=multi-category-1';
 import {displayPaymentStatus,fulfillmentStatus,isPaymentClosed} from './refund-status.js?v=website-editor-20261127';
-import {basketDateAdvice} from './basket-dates.js?v=booking-advice-1';
+import {basketDateAdvice} from './basket-dates.js?v=per-item-stock-2';
 import {basketSelectionKey,updateBasketLine} from './basket-edit.js?v=approved-20261002-1';
 import {mountCustomerCalendar} from './customer-calendar.js?v=booking-advice-1';
 import {syncCheckoutFields,socialContactMessage} from './checkout-fields.js?v=social-contact-1';
 import {visibleProductLabel} from './product-label.js';
 import {api,auth,ready,configured,money,escapeHtml as esc,formatDate,toast,upload} from './client.js?v=approved-20261002-1';
-import {dateInManila,addDays,availability,selectionPrice,selectionLabels,earliestLeadDate,deliveryRestriction,deliveryZone,customerBookingWindow,customerDateIssue,allowsSameDay,sameDayBasketEligible} from './shop-rules.js?v=daily-quantities-1';
+import {dateInManila,addDays,availability,selectionPrice,selectionLabels,earliestLeadDate,deliveryRestriction,deliveryZone,customerBookingWindow,customerDateIssue,allowsSameDay,sameDayBasketEligible,stockRemaining} from './shop-rules.js?v=per-item-stock-2';
 import {showLoading,finishLoading} from './loading-state.js?v=loading-1';
 import {closeAfterTransition} from './dialog-motion.js';
 const $=s=>document.querySelector(s), app=$('#app');
@@ -57,10 +57,31 @@ function updateFulfillment(){
   if(button){button.disabled=!!reason;button.setAttribute('aria-describedby','fulfillment-notice')}
   if(notice){notice.textContent=customerDateIssue(state.fulfillment_date,catalog.settings,state.method,new Date(),sameDayEligible())||reason;notice.hidden=!notice.textContent}
 }
-function issues(){return state.items.flatMap(line=>{const p=lineProduct(line);if(!p)return [`${line.name||'An item'} is no longer available. Remove it to continue.`];const a=availability(p,state.fulfillment_date,catalog.settings,catalog.inventory,new Date(),state.method);const totalQty=state.items.filter(l=>l.product_id===p.id).reduce((s,l)=>s+l.quantity,0);let issues=[];if(!a.available)issues.push(`${p.name}: ${a.reason}`);else if(totalQty<p.min_quantity)issues.push(`${p.name}: add at least ${p.min_quantity} units across your selected configurations.`);else if(state.fulfillment_date&&totalQty>a.remaining)issues.push(`${p.name}: only ${a.remaining} available on this date.`);try{selectionPrice(p,line.selections)}catch(e){issues.push(`${p.name}: ${e.message}`)}return issues})}
+function basketQuantity(productId, excludedIndex = null) {
+  return state.items.reduce((total, line, i) => total + (line.product_id === productId && i !== excludedIndex ? Number(line.quantity) : 0), 0);
+}
+function stockMessage(product) {
+  const remaining = stockRemaining(product);
+  return remaining === 0 ? 'Out of stock.' : `Only ${remaining} in stock.`;
+}
+function issues() {
+  return state.items.flatMap(line => {
+    const product = lineProduct(line);
+    if (!product) return [`${line.name || 'An item'} is no longer available. Remove it to continue.`];
+    const total = basketQuantity(product.id);
+    const a = availability(product, state.fulfillment_date, catalog.settings, catalog.inventory, new Date(), state.method);
+    const messages = [];
+    if (total > stockRemaining(product)) messages.push(`${product.name} · ${stockMessage(product)} Adjust your basket quantity.`);
+    else if (!a.available) messages.push(`${product.name} · ${a.reason}`);
+    else if (total < product.min_quantity) messages.push(`${product.name} · Add at least ${product.min_quantity} across your selected options.`);
+    else if (state.fulfillment_date && total > a.remaining) messages.push(`${product.name} · Only ${a.remaining} available on this date.`);
+    try { selectionPrice(product, line.selections); } catch (error) { messages.push(`${product.name} · ${error.message}`); }
+    return messages;
+  });
+}
 function earliestFor(p){if(state.method==='delivery'&&p.pickup_only===true)return 'Pickup only';const lead=earliestLeadDate(p,catalog.settings);if(!lead)return 'No production days configured';if(lead>customerBookingWindow().maxDate)return 'Outside the current booking window';for(let date=lead;date<=customerBookingWindow().maxDate;date=addDays(date,1)){if(availability(p,date,catalog.settings,catalog.inventory,new Date(),state.method).available)return formatDate(date)}return 'No available dates in the current booking window'}
 function productLabelBadge(value){const label=visibleProductLabel(value);return label?`<span class="badge product-label" style="background-color:${label.color};color:${label.textColor}">${esc(label.text)}</span>`:''}
-function productCard(p,grouped=false){const titleTag=grouped?'h4':'h3';const a=availability(p,state.fulfillment_date,catalog.settings,catalog.inventory,new Date(),state.method);return `<button class="product-card" data-product="${esc(p.id)}"><div class="product-image">${p.photos?.length?`<img src="${safeImage(p.photos[0])}" alt="${esc(p.name)}" loading="lazy">`:placeholder()}${productLabelBadge(p.label)}</div><div class="product-card-body"><${titleTag}>${esc(p.name)}</${titleTag}>${allowsSameDay(p)?'<span class="badge">Same-day eligible</span> ':''}${p.pickup_only===true?'<span class="badge pickup-only-badge">Pickup only</span>':''}<p class="product-description">${esc(p.description)}</p><div class="product-meta"><span class="product-price">${p.option_groups?.some(g=>g.choices.some(c=>c.surcharge_cents))?'From ':''}${money(p.price_cents)}</span><span class="plus-circle" aria-hidden="true">+</span></div><div class="availability ${a.available?'':'unavailable'}">${esc(a.reason)}</div></div></button>`}
+function productCard(p,grouped=false){const titleTag=grouped?'h4':'h3';const a=availability(p,state.fulfillment_date,catalog.settings,catalog.inventory,new Date(),state.method);return `<button class="product-card" data-product="${esc(p.id)}"><div class="product-image">${p.photos?.length?`<img src="${safeImage(p.photos[0])}" alt="${esc(p.name)}" loading="lazy">`:placeholder()}${productLabelBadge(p.label)}</div><div class="product-card-body"><${titleTag}>${esc(p.name)}</${titleTag}>${allowsSameDay(p)?'<span class="badge">Same-day eligible</span> ':''}${p.pickup_only===true?'<span class="badge pickup-only-badge">Pickup only</span>':''}<p class="product-description">${esc(p.description)}</p><div class="product-meta"><span class="product-price">${p.option_groups?.some(g=>g.choices.some(c=>c.surcharge_cents))?'From ':''}${money(p.price_cents)}</span>${stockRemaining(p) === 0 ? '' : '<span class="plus-circle" aria-hidden="true">+</span>'}</div><div class="availability ${a.available?'':'unavailable'}">${esc(a.reason)}</div></div></button>`}
 function placeholder(){return '<div class="empty-state" aria-label="Product photo coming soon"><div class="empty-icon">'+icon+'</div><small>Fresh from our kitchen</small></div>'}
 function leaveOrderView() {
   stopPaymentCountdown?.();
@@ -97,7 +118,12 @@ function sameDayRecovery(){if(state.fulfillment_date!==dateInManila())return [];
 function basketAdviceMarkup(){const a=basketDateAdvice(state.items,catalog.products,catalog.inventory,catalog.settings,state.fulfillment_date,state.method);if(!a)return '';return `<div class="notice basket-date-advice" role="status"><strong>${a.earliest?'Choose a date for your whole basket':'No shared date is currently available'}</strong><p>${a.selected&&a.limitingNames.length?esc(a.limitingNames.join(', '))+' cannot be ordered on the selected date. ':''}${a.earliest?'Earliest date for these quantities: '+esc(formatDate(a.earliest))+'. Stock is checked again at checkout.':'Try changing the quantities, products or fulfillment method.'}</p><button type="button" class="button button-secondary" id="basket-choose-date">Choose a date</button>${sameDayRecovery().length?`<button type="button" class="button-quiet" id="basket-keep-today">Keep today · remove ${esc([...new Set(sameDayRecovery().map(l=>lineProduct(l)?.name||l.name))].join(', '))}</button>`:''}</div>`}
 function renderCart(){customerCalendar?.update({value:state.fulfillment_date,settings:catalog.settings,method:state.method,allowSameDay:sameDayEligible()});updateFulfillment();const count=state.items.reduce((s,l)=>s+l.quantity,0),errors=issues();$('#cart').innerHTML=`<div class="cart-head"><h2 class="no-margin">Your basket</h2><span class="cart-count">${count}</span></div>${!count?`<div class="empty-state"><div class="empty-icon">${icon}</div><h3>A little room for something sweet</h3><p style="font-size:11px">Pick a treat from the menu<br>and make it yours.</p></div>`:state.items.map((line,i)=>`<div class="cart-line"><div><h3>${esc(lineProduct(line)?.name||line.name||'Unavailable item')}</h3>${lineProduct(line)?.pickup_only===true?'<span class="badge pickup-only-badge">Pickup only</span>':''}<div class="cart-options">${esc(lineProduct(line)?selectionLabels(lineProduct(line),line.selections).join('\n'):'Please remove this item.')}</div><div style="margin-top:9px"><div class="quantity-control"><button data-qty="${i}" data-delta="-1" aria-label="Decrease ${esc(line.name||'item')} quantity">−</button><span>${line.quantity}</span><button data-qty="${i}" data-delta="1" aria-label="Increase ${esc(line.name||'item')} quantity">+</button></div>${lineProduct(line)?.active?`<button type="button" data-edit="${i}" class="remove-line">Edit options</button>`:''}<button data-remove="${i}" class="remove-line">Remove</button></div></div><span class="line-price">${money(linePrice(line)*line.quantity)}</span></div>`).join('')}
   ${basketAdviceMarkup()}${errors.length?`<div class="notice danger" style="margin-top:16px">${[...new Set(errors)].map(esc).join('<br>')}</div>`:''}${count?amountLines():''}<button id="checkout-button" class="button block" ${!count||catalog.settings.paused||errors.length||(!configured&&!demo)?'disabled':''}>${demo?'Preview checkout':'Continue to checkout'} <span aria-hidden="true">→</span></button><p class="cart-footnote">${count&&state.fulfillment_date?`${formatDate(state.fulfillment_date)} · ${statusLabel(state.method)}`:'Select your date before checkout'}<br>Full payment · Confirmed after manual review</p>`;
-  document.querySelectorAll('[data-qty]').forEach(b=>b.onclick=()=>{const l=state.items[+b.dataset.qty],minimum=1;l.quantity=Math.max(minimum,l.quantity+Number(b.dataset.delta));quote=null;persist();renderCart()});
+  document.querySelectorAll('[data-qty]').forEach(button => {
+    const product = lineProduct(state.items[Number(button.dataset.qty)]);
+    const increasing = button.dataset.delta === '1';
+    if (increasing && (!product || basketQuantity(product.id) >= stockRemaining(product))) button.disabled = true;
+    button.onclick = () => changeBasketQuantity(button);
+  });
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openProduct(state.items[+b.dataset.edit].product_id,+b.dataset.edit));
   document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{state.items.splice(+b.dataset.remove,1);quote=null;persist();renderCart()});
   const keepToday=$('#basket-keep-today');if(keepToday)keepToday.onclick=()=>{const removed=sameDayRecovery();state.items=state.items.filter(l=>!removed.includes(l));quote=null;persist();renderCart();toast('Your basket now contains the items eligible for today.');};
@@ -105,7 +131,43 @@ function renderCart(){customerCalendar?.update({value:state.fulfillment_date,set
   $('#checkout-button').onclick=()=>{if(!state.fulfillment_date){$('#fulfillment-date').focus();toast('Choose a fulfillment date to continue.');return}openCheckout()};
   const mobile=$('#mobile-cart');mobile.hidden=!count;mobile.innerHTML=`<span>${count} ${count===1?'treat':'treats'} · View basket</span><span>${money(subtotal())}</span>`;mobile.onclick=()=>$('#cart').scrollIntoView({behavior:'smooth',block:'start'});
 }
+async function refreshProductStock(product) {
+  if (demo || !Object.hasOwn(product, 'stock_remaining')) return;
+  const {stock_remaining} = await api('product_stock_available', {product_id: product.id});
+  product.stock_remaining = stock_remaining;
+  const latest = catalog.products.find(p => p.id === product.id);
+  if (latest) latest.stock_remaining = stock_remaining;
+  if ($('#product-grid')) renderProducts();
+}
+async function changeBasketQuantity(button) {
+  const index = Number(button.dataset.qty), line = state.items[index], delta = Number(button.dataset.delta);
+  if (delta > 0) {
+    const product = lineProduct(line);
+    if (!product) return;
+    button.disabled = true;
+    try {
+      await refreshProductStock(product);
+      if (!button.isConnected || state.items[index] !== line) return;
+      if (basketQuantity(product.id) >= stockRemaining(product)) {
+        renderCart();
+        throw new Error(`${product.name} · ${stockMessage(product)}`);
+      }
+    } catch (error) {
+      if (button.isConnected) button.disabled = false;
+      toast(error.message, 'danger');
+      return;
+    }
+  }
+  line.quantity = Math.max(1, line.quantity + delta);
+  quote = null;
+  persist();
+  renderCart();
+}
 async function loadInventory(){try{const next=await api('catalog',{date:state.fulfillment_date});catalog={...catalog,...next};customerCalendar?.update({value:state.fulfillment_date,settings:catalog.settings,method:state.method,allowSameDay:sameDayEligible()});renderProducts();renderCart()}catch(e){toast(e.message,'danger')}}
+function productAvailabilityText(availability) {
+  return !availability.available || state.fulfillment_date ?
+    availability.reason : 'Choose your fulfillment date in the menu to check availability.';
+}
 function openProduct(id,editIndex=null,draft=null){
   const p=catalog.products.find(p=>p.id===id),dialog=$('#product-dialog');
   if(!p?.active){toast('This item is no longer available. Please remove it from your basket.','danger');return;}
@@ -115,7 +177,7 @@ function openProduct(id,editIndex=null,draft=null){
   const initial=draft||original,selected=structuredClone(initial?.selections||Object.fromEntries((p.option_groups||[]).map(g=>[g.id,{}])));
   for(const g of p.option_groups||[])selected[g.id]||={};
   const photos=(Array.isArray(p.photos)?p.photos:[]).filter(photo=>typeof photo==='string'&&photo.trim()&&safeImage(photo));
-  dialog.innerHTML=`<div class="modal-head"><span class="eyebrow">${demo?'Sample product':'Made just for you'}</span><button class="close-button" aria-label="Close product">×</button></div><div class="modal-content"><div class="product-dialog-layout"><div>${photos.length?`<button type="button" class="product-photo-toggle" data-photo-fit="cover" aria-pressed="false" aria-label="View full photo of ${esc(p.name)}" title="View full photo"><img id="detail-photo" class="product-dialog-image" src="${safeImage(photos[0])}" alt="${esc(p.name)}" draggable="false"><span class="product-photo-hint" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path class="photo-fit-icon" d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5M9 9h6v6H9z"/><path class="photo-fill-icon" d="M9 4v5H4m11-5v5h5M4 15h5v5m11-5h-5v5"/></svg></span></button>${photos.length>1?`<div class="photo-thumbs" role="group" aria-label="Product photos">${photos.map((photo,i)=>`<button type="button" data-photo="${i}" aria-label="View photo ${i+1}" aria-pressed="${i===0}"><img src="${safeImage(photo)}" alt=""></button>`).join('')}</div>`:''}`:placeholder()}<div class="help-card"><strong>Freshly made, with a little notice</strong>${p.lead_days} full production day${p.lead_days===1?'':'s'} required.<br>Earliest available: ${esc(earliestFor(p))}.<br>Minimum order: ${p.min_quantity} unit${p.min_quantity===1?'':'s'}.</div></div><div><h2 id="product-title">${esc(p.name)}</h2>${allowsSameDay(p)?'<div class="notice">Same-day orders are available before our order cutoff, subject to stock and pickup or delivery availability. Every product in your basket must be eligible for same-day orders.</div>':''}${p.pickup_only===true?'<div class="notice">This product is available for pickup only. Orders containing it must be collected from the kitchen.</div>':''}<p class="muted product-description">${esc(p.description)}</p><div class="product-price" id="detail-price">${money(p.price_cents)}</div>${(p.option_groups||[]).map((g,gi)=>`<fieldset class="option-group"><legend>${esc(g.label)} <small class="muted">· Choose ${g.required_count}</small></legend>${g.choices.filter(c=>c.active!==false).map(c=>`<div class="option-choice">${g.required_count===1?`<label><input type="radio" name="group-${gi}" data-group="${esc(g.id)}" data-choice="${esc(c.id)}" value="1"> ${esc(c.label)}</label>`:`<label for="choice-${esc(g.id)}-${esc(c.id)}">${esc(c.label)}</label>`}<span class="option-choice-controls"><small>${c.surcharge_cents?'+'+money(c.surcharge_cents):money(0)}</small>${g.required_count!==1?`<span class="option-stepper"><button type="button" data-option-delta="-1" aria-label="Decrease ${esc(c.label)} quantity" disabled>&minus;</button><input id="choice-${esc(g.id)}-${esc(c.id)}" class="option-count" type="number" inputmode="numeric" min="0" max="${g.required_count}" value="0" step="1" data-group="${esc(g.id)}" data-choice="${esc(c.id)}" aria-label="${esc(c.label)} quantity"><button type="button" data-option-delta="1" aria-label="Increase ${esc(c.label)} quantity">+</button></span>`:''}</span></div>`).join('')}<div class="muted" data-group-count="${esc(g.id)}" aria-live="polite" aria-atomic="true" style="font-size:11px;margin-top:8px">0 of ${g.required_count} selected</div></fieldset>`).join('')}<div class="notice ${a.available?'':'danger'}" style="margin-top:20px">${!a.available||state.fulfillment_date?esc(a.reason):'Choose your fulfillment date in the menu to check availability.'}</div><div id="product-error" role="alert"></div></div></div></div><div class="product-dialog-bottom"><div class="product-quantity-field"><label for="product-quantity">Quantity</label><div class="product-quantity-stepper"><button type="button" data-product-quantity-delta="-1" aria-label="Decrease product quantity" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg></button><input id="product-quantity" type="number" inputmode="numeric" min="1" max="999" step="1" value="1" required><button type="button" data-product-quantity-delta="1" aria-label="Increase product quantity"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14M12 5v14"/></svg></button></div></div><button type="button" id="add-to-cart" class="button" ${!a.available?'disabled':''}>Add to basket · ${money(p.price_cents)}</button></div>`;
+  dialog.innerHTML=`<div class="modal-head"><span class="eyebrow">${demo?'Sample product':'Made just for you'}</span><button class="close-button" aria-label="Close product">×</button></div><div class="modal-content"><div class="product-dialog-layout"><div>${photos.length?`<button type="button" class="product-photo-toggle" data-photo-fit="cover" aria-pressed="false" aria-label="View full photo of ${esc(p.name)}" title="View full photo"><img id="detail-photo" class="product-dialog-image" src="${safeImage(photos[0])}" alt="${esc(p.name)}" draggable="false"><span class="product-photo-hint" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><path class="photo-fit-icon" d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5M9 9h6v6H9z"/><path class="photo-fill-icon" d="M9 4v5H4m11-5v5h5M4 15h5v5m11-5h-5v5"/></svg></span></button>${photos.length>1?`<div class="photo-thumbs" role="group" aria-label="Product photos">${photos.map((photo,i)=>`<button type="button" data-photo="${i}" aria-label="View photo ${i+1}" aria-pressed="${i===0}"><img src="${safeImage(photo)}" alt=""></button>`).join('')}</div>`:''}`:placeholder()}<div class="help-card"><strong>Freshly made, with a little notice</strong>${p.lead_days} full production day${p.lead_days===1?'':'s'} required.<br>Earliest available: ${esc(earliestFor(p))}.<br>Minimum order: ${p.min_quantity} unit${p.min_quantity===1?'':'s'}.</div></div><div><h2 id="product-title">${esc(p.name)}</h2>${allowsSameDay(p)?'<div class="notice">Same-day orders are available before our order cutoff, subject to stock and pickup or delivery availability. Every product in your basket must be eligible for same-day orders.</div>':''}${p.pickup_only===true?'<div class="notice">This product is available for pickup only. Orders containing it must be collected from the kitchen.</div>':''}<p class="muted product-description">${esc(p.description)}</p><div class="product-price" id="detail-price">${money(p.price_cents)}</div>${(p.option_groups||[]).map((g,gi)=>`<fieldset class="option-group"><legend>${esc(g.label)} <small class="muted">· Choose ${g.required_count}</small></legend>${g.choices.filter(c=>c.active!==false).map(c=>`<div class="option-choice">${g.required_count===1?`<label><input type="radio" name="group-${gi}" data-group="${esc(g.id)}" data-choice="${esc(c.id)}" value="1"> ${esc(c.label)}</label>`:`<label for="choice-${esc(g.id)}-${esc(c.id)}">${esc(c.label)}</label>`}<span class="option-choice-controls"><small>${c.surcharge_cents?'+'+money(c.surcharge_cents):money(0)}</small>${g.required_count!==1?`<span class="option-stepper"><button type="button" data-option-delta="-1" aria-label="Decrease ${esc(c.label)} quantity" disabled>&minus;</button><input id="choice-${esc(g.id)}-${esc(c.id)}" class="option-count" type="number" inputmode="numeric" min="0" max="${g.required_count}" value="0" step="1" data-group="${esc(g.id)}" data-choice="${esc(c.id)}" aria-label="${esc(c.label)} quantity"><button type="button" data-option-delta="1" aria-label="Increase ${esc(c.label)} quantity">+</button></span>`:''}</span></div>`).join('')}<div class="muted" data-group-count="${esc(g.id)}" aria-live="polite" aria-atomic="true" style="font-size:11px;margin-top:8px">0 of ${g.required_count} selected</div></fieldset>`).join('')}<div data-product-availability class="notice ${a.available?'':'danger'}" style="margin-top:20px">${esc(productAvailabilityText(a))}</div><div id="product-error" role="alert"></div></div></div></div><div class="product-dialog-bottom"><div class="product-quantity-field"><label for="product-quantity">Quantity</label><div class="product-quantity-stepper"><button type="button" data-product-quantity-delta="-1" aria-label="Decrease product quantity" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/></svg></button><input id="product-quantity" type="number" inputmode="numeric" min="1" max="999" step="1" value="1" required><button type="button" data-product-quantity-delta="1" aria-label="Increase product quantity"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14M12 5v14"/></svg></button></div></div><button type="button" id="add-to-cart" class="button" ${!a.available?'disabled':''}>Add to basket · ${money(p.price_cents)}</button></div>`;
   dialog.querySelector('.close-button').onclick=()=>closeAfterTransition(dialog);
   const photoTrigger=dialog.querySelector('.product-photo-toggle');
   function selectPhoto(index){
@@ -132,12 +194,39 @@ function openProduct(id,editIndex=null,draft=null){
   $('#product-quantity').value=String(initial?.quantity||1);
   dialog.querySelectorAll('input[data-group]').forEach(input=>{const count=Number(selected[input.dataset.group]?.[input.dataset.choice]||0);if(input.type==='radio')input.checked=count>0;else input.value=String(count);});
   const dateAction=document.createElement('button');dateAction.type='button';dateAction.className='button-quiet';dateAction.id='product-use-next-date';dateAction.hidden=true;$('#product-error').after(dateAction);
+  const quantityInput = $('#product-quantity');
+  const addButton = $('#add-to-cart');
+  const stockNote = document.createElement('p');
+  stockNote.id = 'product-stock-note';
+  stockNote.setAttribute('role', 'status');
+  quantityInput.setAttribute('aria-describedby', stockNote.id);
+  dialog.querySelector('.product-dialog-bottom').prepend(stockNote);
+  const stockLimit = () => Math.max(0, stockRemaining(p) - basketQuantity(id, editIndex));
+  const quantityLimit = () => Math.min(999, Math.max(original?.quantity || 0, stockLimit()));
+  let checkingStock = false;
   let nextDate='';
   function refresh(){
-    const quantityInput=$('#product-quantity'),quantity=quantityInput.valueAsNumber,validQuantity=quantityInput.validity.valid;
-    quantityInput.setAttribute('aria-invalid',String(!validQuantity));
-    dialog.querySelector('[data-product-quantity-delta="-1"]').disabled=!Number.isFinite(quantity)||quantity<=1;
-    dialog.querySelector('[data-product-quantity-delta="1"]').disabled=quantity>=999;
+    const quantity = quantityInput.valueAsNumber, limit = quantityLimit();
+    const currentAvailability = availability(p, state.fulfillment_date, catalog.settings, catalog.inventory, new Date(), state.method);
+    quantityInput.max = String(Math.max(1, limit));
+    const validQuantity = quantityInput.validity.valid && quantity <= limit;
+    const stock = stockRemaining(p);
+    const soldOut = stock === 0 && !editing;
+    quantityInput.disabled = soldOut;
+    quantityInput.setAttribute('aria-invalid',String(!soldOut && !validQuantity));
+    dialog.querySelector('[data-product-quantity-delta="-1"]').disabled=soldOut||!Number.isFinite(quantity)||quantity<=1;
+    dialog.querySelector('[data-product-quantity-delta="1"]').disabled=quantity>=limit;
+    const badge = dialog.querySelector('[data-product-availability]');
+    badge.textContent = productAvailabilityText(currentAvailability);
+    badge.classList.toggle('danger', !currentAvailability.available);
+    const available = stockLimit();
+    let stockHint = '';
+    if (Number.isFinite(stock) && stock > 0 && quantity > available && !validQuantity) {
+      stockHint = !available ? 'Your basket already has all the available stock.' :
+        `${stockMessage(p)} ${available < stock ? `You can add ${available} more.` : `Choose ${available} or fewer.`}`;
+    }
+    stockNote.textContent = stockHint;
+    stockNote.hidden = !stockHint;
     let price=Number(p.price_cents);
     for(const g of p.option_groups||[]){
       const total=Object.values(selected[g.id]).reduce((sum,count)=>sum+count,0);
@@ -155,8 +244,9 @@ function openProduct(id,editIndex=null,draft=null){
       });
     }
     $('#detail-price').textContent=money(price);
-    $('#add-to-cart').textContent=(editing?'Save changes':'Add to basket')+(validQuantity?' · '+money(price*quantity):'');
-    $('#add-to-cart').disabled=(!a.available&&!editing)||!validQuantity;
+    addButton.textContent = checkingStock ? 'Checking stock…' : soldOut ? 'Out of stock' :
+      (editing?'Save changes':'Add to basket')+(validQuantity?' · '+money(price*quantity):'');
+    addButton.disabled = checkingStock || (!currentAvailability.available && !editing) || !validQuantity;
     const candidate={product_id:p.id,name:p.name,quantity:Number($('#product-quantity').value),selections:selected};
     const items=state.items.filter((_,i)=>i!==editIndex);
     const advice=validQuantity&&state.fulfillment_date===dateInManila()&&!allowsSameDay(p)?basketDateAdvice([...items,candidate],catalog.products,catalog.inventory,catalog.settings,state.fulfillment_date,p.pickup_only?'pickup':state.method):null;
@@ -187,31 +277,48 @@ function openProduct(id,editIndex=null,draft=null){
   $('#product-quantity').oninput=refresh;
   dialog.querySelectorAll('[data-product-quantity-delta]').forEach(button=>button.onclick=()=>{
     const input=$('#product-quantity'),value=input.valueAsNumber;
-    input.value=String(Math.min(999,Math.max(1,(Number.isFinite(value)?Math.trunc(value):0)+Number(button.dataset.productQuantityDelta))));
+    const next = (Number.isFinite(value) ? Math.trunc(value) : 0) + Number(button.dataset.productQuantityDelta);
+    input.value = String(Math.min(Math.max(1, quantityLimit()), Math.max(1, next)));
     refresh();
   });
   refresh();
   dateAction.onclick=()=>{if(!nextDate)return;state.fulfillment_date=nextDate;if(p.pickup_only)state.method='pickup';quote=null;persist();renderShop();openProduct(id,editIndex,{quantity:Number($('#product-quantity').value),selections:selected});loadInventory();};
-  $('#add-to-cart').onclick=async()=>{
-    if (!dialog.open || dialog.inert) return;
+  addButton.onclick=async()=>{
+    if (!dialog.open || dialog.inert || checkingStock) return;
     try {
       const price=selectionPrice(p,selected),quantity=Number($('#product-quantity').value);
+      const selections = structuredClone(selected);
+      checkingStock = true;
+      refresh();
+      if (!original || quantity > original.quantity) {
+        await refreshProductStock(p);
+        if (!addButton.isConnected || !dialog.open || dialog.inert) return;
+        if (quantity !== quantityInput.valueAsNumber || basketSelectionKey(selections) !== basketSelectionKey(selected)) return;
+        if (quantity > stockLimit()) {
+          renderCart();
+          return;
+        }
+      }
       if(editing&&state.items[editIndex]!==original)throw Error('This basket item changed. Close this window and try again.');
-      state.items=updateBasketLine(state.items,{product_id:p.id,name:p.name,quantity,selections:structuredClone(selected),unit_price_cents:price},editIndex);
+      state.items=updateBasketLine(state.items,{product_id:p.id,name:p.name,quantity,selections,unit_price_cents:price},editIndex);
       quote=null;
       persist();
       renderCart();
       await closeAfterTransition(dialog);
       if (editing) {
-        const key = basketSelectionKey(selected);
+        const key = basketSelectionKey(selections);
         const savedIndex = state.items.findIndex(line => line.product_id === id && basketSelectionKey(line.selections) === key);
         $('#cart [data-edit="'+savedIndex+'"]')?.focus({preventScroll:true});
       }
       toast(editing?'Your basket item was updated.':'Added to your basket.');
     } catch(e) {
+      if (!addButton.isConnected || !dialog.open) return;
       $('#product-error').className='notice danger';
       $('#product-error').textContent=e.message;
       $('#product-error').scrollIntoView({block:'nearest'});
+    } finally {
+      checkingStock = false;
+      if (addButton.isConnected && dialog.open) refresh();
     }
   };
   if(!dialog.open)dialog.showModal();
@@ -289,7 +396,10 @@ function openCheckout(){
       if(snapshot!==JSON.stringify(payload())||userId!==session?.user?.id)throw new Error('Your details changed while we checked the order. Please review again.');
       quote=checked;renderReview();
     }catch(error){
-      if(form.isConnected&&form===$('#checkout-form')&&dialog.open){quote=null;resetPromoCheck();checkoutError(error.message);}
+      if(form.isConnected&&form===$('#checkout-form')&&dialog.open){
+        if (error.code === 'TLB02') void loadInventory();
+        quote=null;resetPromoCheck();checkoutError(error.message);
+      }
     }finally{
       busy=false;if(form===$('#checkout-form'))reviewButton.textContent='Review order →';updatePromoUi();
     }
@@ -305,7 +415,7 @@ function renderReview(){
   const dialog=$('#checkout-dialog');dialog.innerHTML=`<div class="modal-head"><div><span class="eyebrow">${demo?'Design preview only':'Please check everything'}</span><h2 id="checkout-title">Ready for a little sweetness?</h2></div><button class="close-button" aria-label="Close review">×</button></div><div class="modal-content"><div class="checkout-grid"><div><div class="notice">${demo?'This is a sample review. No order will be saved and no email will be sent.':'Your stock and any promo use are reserved only when you submit this order.'}</div><h3>${formatDate(state.fulfillment_date)} · ${statusLabel(state.method)}</h3><p>${esc(state.buyer.name)}<br>${esc(state.buyer.email)} · ${esc(state.buyer.phone)}</p>${state.method==='delivery'?`<p><strong>Recipient:</strong> ${esc(state.recipient.name)} · ${esc(state.recipient.phone)}<br>${esc([state.address.line1,state.address.line2,state.address.locality,state.address.postal_code].filter(Boolean).join(', '))}</p>${zoneDescription(quote.delivery_zone_description)}`:`<p class="pickup-text">${esc(catalog.settings.pickup_address||'')}</p>`}${quote.items.map(l=>`<div class="cart-line"><div><strong>${l.quantity} × ${esc(l.name)}</strong><div class="cart-options">${esc([l.description,labelsText(l.selection_labels)].filter(Boolean).join(' · '))}</div></div><strong>${money(l.line_total_cents??l.unit_price_cents*l.quantity)}</strong></div>`).join('')}${state.instructions?`<p style="margin-top:18px">Note: ${esc(state.instructions)}</p>`:''}</div><aside class="checkout-aside"><h3>Your final total</h3>${amountLines(quote)}${state.promo_code?`<p class="notice success promo-status"><strong>${esc(state.promo_code)} applied</strong><br>${quote.discount_cents>0?`You saved ${money(quote.discount_cents)}.`:'This code gives no discount on this basket.'}</p>`:''}<p class="muted" style="font-size:11px">Full initial payment is required. Upload proof within 30 minutes after submission. Payment approval confirms the order.</p></aside></div><div id="checkout-error" role="alert"></div><div class="dialog-actions"><button class="button-quiet" id="edit-checkout">Edit details</button><button class="button" id="place-order" ${demo?'disabled':''}>Place order · ${money(quote.total_cents)}</button></div>${demo?'<p class="muted" style="font-size:12px;margin-top:16px">Once the backend is configured, this step will save the order, reserve the selected date’s quantities, and display your manual payment details.</p>':''}</div>`;
   focusCheckoutStep(dialog);
   dialog.querySelector('.close-button').onclick=()=>dialog.close();$('#edit-checkout').onclick=openCheckout;
-  $('#place-order').onclick=async()=>{if(busy||demo)return;busy=true;$('#place-order').disabled=true;$('#place-order').textContent='Saving your order…';try{const expected_quote=Object.fromEntries(['items','subtotal_cents','discount_cents','delivery_cents','total_cents','delivery_zone_name','delivery_zone_description'].filter(k=>Object.hasOwn(quote,k)).map(k=>[k,quote[k]]));const order=await api('create_order',{...payload(),expected_quote});state.items=[];state.promo_code='';state.idempotency_key=crypto.randomUUID();persist();dialog.close();location.hash=`order=${encodeURIComponent(order.id)}${order.access_token?'&token='+encodeURIComponent(order.access_token):''}`;await renderOrder(order);window.scrollTo(0,0)}catch(e){checkoutError(e.message);$('#place-order').disabled=false;$('#place-order').textContent='Retry submission'}finally{busy=false}};
+  $('#place-order').onclick=async()=>{if(busy||demo)return;busy=true;$('#place-order').disabled=true;$('#place-order').textContent='Saving your order…';try{const expected_quote=Object.fromEntries(['items','subtotal_cents','discount_cents','delivery_cents','total_cents','delivery_zone_name','delivery_zone_description'].filter(k=>Object.hasOwn(quote,k)).map(k=>[k,quote[k]]));const order=await api('create_order',{...payload(),expected_quote});state.items=[];state.promo_code='';state.idempotency_key=crypto.randomUUID();persist();dialog.close();location.hash=`order=${encodeURIComponent(order.id)}${order.access_token?'&token='+encodeURIComponent(order.access_token):''}`;await renderOrder(order);window.scrollTo(0,0)}catch(e){if(e.code==='TLB02')void loadInventory();checkoutError(e.message);$('#place-order').disabled=false;$('#place-order').textContent='Retry submission'}finally{busy=false}};
 }
 async function renderOrder(provided=null){
   const view=leaveOrderView();customerCalendar?.destroy();customerCalendar=null;const params=new URLSearchParams(location.hash.slice(1)),id=params.get('order'),token=params.get('token');$('#demo-ribbon').hidden=true;

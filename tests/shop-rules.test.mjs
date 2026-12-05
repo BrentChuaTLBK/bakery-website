@@ -20,6 +20,21 @@ test('earlier lead date still requires fulfillment availability and honors saved
 test('Manila calendar rollover does not use the server local timezone',()=>assert.equal(dateInManila('2026-09-14T16:00:00Z'),'2026-09-15'));
 test('four classic and two Matcha add PHP60 to one box, selection count is exact',()=>{assert.equal(selectionPrice(product,{mix:{classic:4,matcha:2}}),66000);assert.throws(()=>selectionPrice(product,{mix:{classic:4,matcha:1}}),/exactly 6/);assert.throws(()=>selectionPrice(product,{mix:{classic:3.5,matcha:2.5}}),/whole/)});
 test('missing date capacity is unlimited and soldout day does not affect another day',()=>{const inventory=[{product_id:'cookie',date:'2026-09-16',capacity:10,reserved:10,available:true},{product_id:'cookie',date:'2026-09-17',capacity:10,reserved:3,available:true}];assert.equal(availability(product,'2026-09-16',settings,inventory,monday).available,false);assert.equal(availability(product,'2026-09-17',settings,inventory,monday).remaining,7);assert.equal(availability(product,'2026-09-18',settings,inventory,monday).available,true)});
+test('product availability hides the stock count while enforcing it across dates', () => {
+  const limited = {...product, stock_remaining:4};
+  const date = '2026-09-16';
+  const daily = capacity => [{product_id:product.id,date,capacity,available:true}];
+  assert.equal(availability(limited,'',settings,[],monday).reason, '1 full production day notice');
+  for (const inventory of [[],daily(4),daily(10)]) {
+    const result = availability(limited,date,settings,inventory,monday);
+    assert.equal(result.available,true);
+    assert.equal(result.remaining,4);
+    assert.equal(result.reason,'Available on this date');
+  }
+  assert.equal(availability(limited,date,settings,daily(3),monday).reason,'3 available on this date');
+  assert.equal(availability({...limited,stock_remaining:0},date,settings,daily(10),monday).reason,'Out of stock');
+  assert.equal(availability({...limited,min_quantity:5},date,settings,daily(10),monday).available,false);
+});
 test('delivery closure leaves pickup and adjacent dates available without changing production lead time',()=>{
   const closed={...settings,delivery_blocked_dates:['2026-09-16']};
   const stock=[{product_id:'cookie',date:'2026-09-16',capacity:10,available:true}];

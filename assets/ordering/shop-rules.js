@@ -59,26 +59,36 @@ export function deliveryRestriction(items,products,date,settings){
 export function deliveryZone(zones,locality,method){
   return method==='delivery'?zones.find(z=>z.active&&z.localities?.includes(locality)):undefined;
 }
+export function stockRemaining(product) {
+  return product?.stock_remaining == null ? Infinity : Math.max(0, Number(product.stock_remaining));
+}
 export function sameDayBasketEligible(items,products,inventory,method='pickup',now=new Date()){
   const eligible=p=>p?.active&&allowsSameDay(p)&&!(method==='delivery'&&p.pickup_only===true);
   if(items.length)return items.every(line=>eligible(products.find(p=>p.id===line.product_id)));
   // With an empty basket, eligible products are unlimited unless a cap is saved.
   const today=dateInManila(now);
-  return products.some(p=>{if(!eligible(p))return false;const row=inventory.find(row=>row.product_id===p.id&&row.date===today);return row?.available!==false&&(row?.capacity==null||Number(row.remaining??(row.capacity-Number(row.reserved||0)))>=Number(p.min_quantity||1))});
+  return products.some(p=>{
+    if(!eligible(p)||stockRemaining(p)<Number(p.min_quantity||1))return false;
+    const row=inventory.find(row=>row.product_id===p.id&&row.date===today);
+    return row?.available!==false&&(row?.capacity==null||Number(row.remaining??(row.capacity-Number(row.reserved||0)))>=Number(p.min_quantity||1));
+  });
 }
 export function availability(product,date,settings,inventory,now=new Date(),method='pickup'){
   const earliest=earliestLeadDate(product,settings,now);
+  const stock=stockRemaining(product),minimum=Number(product.min_quantity||1);
   if(!product.active)return {available:false,reason:'Currently unavailable',earliest};
+  if(stock<minimum)return {available:false,remaining:stock,reason:stock ? 'Not enough stock for the minimum order' : 'Out of stock',earliest};
   if(method==='delivery'&&product.pickup_only===true)return {available:false,reason:'Pickup only. Choose pickup to order this product.',earliest};
-  if(!date)return {available:true,reason:allowsSameDay(product)?sameDayOpen(settings,now)?'Same-day orders available before the order cutoff':'Same-day cutoff passed; available from tomorrow':`${product.lead_days} full production day${product.lead_days===1?'':'s'} notice`,earliest};
+  if(!date)return {available:true,remaining:stock,reason:allowsSameDay(product)?sameDayOpen(settings,now)?'Same-day orders available before the order cutoff':'Same-day cutoff passed; available from tomorrow':`${product.lead_days} full production day${product.lead_days===1?'':'s'} notice`,earliest};
   const dateIssue=customerDateIssue(date,settings,method,now,allowsSameDay(product));
   if(dateIssue)return {available:false,reason:dateIssue,earliest};
   if(!earliest||date<earliest)return {available:false,reason:earliest?`Needs more preparation time. Earliest ${earliest}.`:'No production dates configured.',earliest};
   const row=inventory.find(r=>r.product_id===product.id&&r.date===date);
   if(row?.available===false)return {available:false,reason:'Not available on this date',earliest};
-  if(row?.capacity==null)return {available:true,unlimited:true,remaining:Infinity,reason:'Available on this date',earliest};
-  const remaining=Number(row.remaining??(row.capacity-Number(row.reserved||0)));
-  return {available:remaining>=Number(product.min_quantity||1),remaining,reason:remaining>0?`${remaining} available on this date`:'Sold out for this date',earliest};
+  const daily=row?.capacity==null?Infinity:Number(row.remaining??(row.capacity-Number(row.reserved||0)));
+  if(!Number.isFinite(stock)&&!Number.isFinite(daily))return {available:true,unlimited:true,remaining:Infinity,reason:'Available on this date',earliest};
+  const remaining=Math.min(stock,daily);
+  return {available:remaining>=minimum,remaining,reason:stock<=daily?'Available on this date':remaining>0?`${remaining} available on this date`:'Sold out for this date',earliest};
 }
 export function selectionPrice(product,selections){
   let price=Number(product.price_cents);

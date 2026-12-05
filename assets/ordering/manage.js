@@ -14,7 +14,7 @@ import { renderNewsletterPromos } from './newsletter-promos.js?v=vouchers-1';
 import { prepareProductImage, productImageAccept } from './product-image.js?v=mobile-product-photos-20261022-1';
 import { api, auth, ready, configured, money, escapeHtml, manilaDate, formatDate, toast, upload, websiteVisitorStats } from './client.js?v=approved-20261002-1';
 import { prepareOrderSave, normalizeOrderEditReason } from './order-edit-save.js?v=custom-confirmation-1';
-import { deliveryDateReview } from './delivery-date-confirmation.js?v=closed-delivery-date-20261129';
+import { orderOverrideReview } from './delivery-date-confirmation.js?v=per-item-stock-1';
 import { confirmOrderTotalChange } from './order-edit-confirmation.js?v=custom-confirmation-1';
 import { socialContactMessage } from './checkout-fields.js?v=social-contact-1';
 import { displayPaymentStatus, fulfillmentStatus, matchesFulfillmentStatus, isActiveFulfillment, isPaymentClosed, needsPaymentReview } from './refund-status.js?v=website-editor-20261127';
@@ -44,7 +44,8 @@ import { mountPartyPackageManager } from './party-package-manager.js?v=brand-202
 import { mountOrderPhotos, orderPhotosMarkup } from './order-photos.js?v=order-workflow-20261113';
 import {mountCalendar} from './calendar-manager.js?v=unpaid-calendar-20261127';
 import {mountProduction} from './production-manager.js?v=production-summary-20261015';
-import {mountPOS} from './pos-manager.js?v=closed-delivery-date-20261129';
+import {mountPOS} from './pos-manager.js?v=per-item-stock-1';
+import {mountProductStock} from './product-stock-manager.js';
 import {salesSource,deliveryStatusText,posOrderUrl} from './pos.js?v=refund-cancel-20261120';
 
 const $ = (selector, scope = document) => scope.querySelector(selector);
@@ -250,6 +251,7 @@ function render() {
   const views = { maintenance:()=>'<div id="maintenance-manager"></div>', vouchers:()=>'<div id="voucher-manager"></div>', calendar:()=>'<div id="order-calendar-manager"></div>', homepage: () => '<div id="homepage-manager"></div>', newsletters: () => '<div id="newsletter-manager"></div>', academy: () => '<div id="academy-manager"></div>', accounting: () => '<div id="accounting-manager"></div>', overview: overviewView, analytics: analyticsView, pos: () => '<div id="pos-manager"></div>', orders: ordersView, products: productsView, inventory: inventoryView, promos: promosView, settings: settingsView, team: teamView, galleries: () => '<div id="gallery-manager"></div>', packages: () => '<div id="party-package-manager"></div><div id="party-cart-photo-manager"></div>', dessert: () => '<div id="party-package-manager"></div><div id="party-cart-photo-manager"></div>' };
   views.backups=()=>'<div id="backup-manager"></div>';
   views.production=()=>'<div id="production-manager"></div>';
+  views.stock=()=>heading('Stock','Set the units available to sell across all fulfillment dates.')+'<div id="product-stock-manager"></div>';
   views.checklist = () => state.connected ? '<div id="live-checklist"></div>' : '<p class="notice">Sign in with a staff account to see the order checklist.</p>';
   $('#workspace').innerHTML = setupNotice() + views[state.view]();
   if (state.view === 'checklist' && state.connected) {
@@ -286,6 +288,7 @@ function render() {
   if (state.view === 'settings') bindPaymentSettings($('[data-form="settings"]'),{readonly:Boolean(ownerLocked())});
   if (state.view === 'promos'&&owner()) mountWelcomeOffer($('#newsletter-offer-manager'));
   if (state.view === 'pos') { mountPOS($('#pos-manager'),{api,role:state.role,connected:state.connected,products:state.products,settings:state.settings,printOrderSlips,openOrder,orderId:state.posOrderId,onOrderSaved(o){state.orders=state.orders.filter(x=>x.id!==o.id);state.orders.unshift(o);}});state.posOrderId=null;}
+  if (state.view === 'stock') mountProductStock($('#product-stock-manager'), {api, products:state.products, connected:state.connected, safeImage, esc});
   if (state.view === 'academy') {
     $('#academy-manager').insertAdjacentHTML('beforebegin','<section class="panel"><h2>TLB Academy Student Dashboard</h2><p>Manage class access, instructors, student recipes, gallery moderation, and private conversations.</p><a class="button" href="/academy/admin">Open Academy administration →</a></section>');
     mountAcademy($('#academy-manager'),{role:state.role,connected:state.connected});
@@ -1586,13 +1589,13 @@ async function submitForm(form) {
         captureEdit();
         return stable({ changes: editChanges(), reason: editDraft.reason }) === submitted;
       };
-      const reviewDate = deliveryDateReview(editDraft, {parentDialog: modal, isCurrent});
+      const reviewOverrides = orderOverrideReview(editDraft, {parentDialog: modal, isCurrent, allowOverrides: state.role === 'owner'});
       const idempotencyKey = uid();
       // Hold this form steady during the server check; restore each control afterward.
       const controls = [...form.elements].map(control => [control, control.disabled]);
       controls.forEach(([control]) => { control.disabled = true; });
       try {
-        const payload = await reviewDate(approval => prepareOrderSave({
+        const payload = await reviewOverrides(approval => prepareOrderSave({
           order: original, changes, reason, idempotencyKey,
           preview: request => api('preview_edit_order', {...request, ...approval}),
           isCurrent,
@@ -1602,7 +1605,7 @@ async function submitForm(form) {
           },
           confirmTotalChange: details => confirmOrderTotalChange(details, { money, parentDialog: modal }),
         }));
-        const saved = payload && await reviewDate(async approval => {
+        const saved = payload && await reviewOverrides(async approval => {
           await updateActive('edit_order', {...payload, ...approval});
           return true;
         });

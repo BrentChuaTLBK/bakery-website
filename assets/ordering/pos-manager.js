@@ -3,7 +3,7 @@ import {posAppMarkup,refreshPOSConnection} from './pos-app.js?v=pos-app-1';
 import {escapeHtml as esc,money,manilaDate} from './client.js?v=approved-20261002-1';
 import {accountingDatePicker,bindAccountingDates} from './accounting-date-picker.js?v=branded-calendars-1';
 import {confirmDialog} from './site-dialog.js?v=brand-20261001';
-import {deliveryDateReview} from './delivery-date-confirmation.js?v=closed-delivery-date-20261129';
+import {orderOverrideReview} from './delivery-date-confirmation.js?v=per-item-stock-1';
 import {POS_METHODS,pesoCents,posEstimate,posItemVariations,posOrderUrl,salesSource,productsDue,deliveryStatusText} from './pos.js?v=refund-cancel-20261120';
 
 import {defaultPOSConfig,posPaymentFields,posCashView,posMethodsView} from './pos-register.js?v=approved-20261002-1';
@@ -17,7 +17,7 @@ const button=(action,label,extra='')=>`<button type="button" class="button butto
 
 export async function mountPOS(root,{api:remoteApi,role,connected,products=[],settings={},printOrderSlips,onOrderSaved,openOrder,orderId}) {
  const api=(...args)=>{if(navigator.onLine===false)throw new Error('Reconnect to the internet before continuing. No sale or payment was sent.');return remoteApi(...args)};
- let events=[],orders=[],screen='sale',source='popup',eventId='',items=[],draft={},quote=null,receipt=null,error='',busy=false,search='',optionProduct=null;
+ let events=[],orders=[],itemStock={},screen='sale',source='popup',eventId='',items=[],draft={},quote=null,receipt=null,error='',busy=false,search='',optionProduct=null;
  let eventDraft=null,eventPicker=false,eventSearch='',section='sell',mobilePane='products',feedback='',optionReturnId='',optionReturnCustom=false;
  let registerConfig=defaultPOSConfig(),cashSessions=[],cashEventId='',cashMode='',methodsDraft=null,registerDirty=false,registerPending=null;
  const paymentFields=total=>posPaymentFields(registerConfig,total);
@@ -50,7 +50,7 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
  const dirty=()=>{root.dataset.dirty=String(Boolean(editing)||items.length>0||registerDirty||['event','details','custom','options','void'].includes(screen)||['name','phone','email','social_username','recipient_name','recipient_phone','address','instructions'].some(k=>draft[k]));root.dataset.busy=String(busy||Boolean(pending)||Boolean(registerPending));};
  function capture() {
   const form=$('#pos-sale-form');if(!form)return;
-  draft=Object.fromEntries(new FormData(form));draft.email_notifications=checked(form,'email_notifications');draft.override_dates=checked(form,'override_dates');draft.delivery_fee_pending=checked(form,'delivery_fee_pending');
+  draft=Object.fromEntries(new FormData(form));draft.email_notifications=checked(form,'email_notifications');draft.delivery_fee_pending=checked(form,'delivery_fee_pending');
  }
  function basePayload(readForm=true) {
   if(readForm)capture();
@@ -61,7 +61,7 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
    delivery_cents:draft.method==='delivery'&&!draft.delivery_fee_pending?pesoCents(draft.delivery_fee||'0'):0,delivery_fee_pending:draft.method==='delivery'&&Boolean(draft.delivery_fee_pending),
    buyer:{name:draft.name||'',phone:draft.phone||'',email:draft.email||'',social_platform:draft.social_platform||'',social_username:draft.social_username||''},
    recipient:{name:draft.recipient_name||'',phone:draft.recipient_phone||''},address:{line1:draft.address||''},instructions:draft.instructions||'',
-   email_notifications:Boolean(draft.email_notifications),override_dates:Boolean(draft.override_dates),override_reason:draft.override_reason||''};
+   email_notifications:Boolean(draft.email_notifications),override_reason:draft.override_reason||''};
  }
  function estimate(){try{return posEstimate(items,basePayload(false).discount,basePayload(false).delivery_cents).total_cents}catch{return 0}}
  function customerFields(o={}) {
@@ -71,8 +71,19 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
  }
  function deliveryFields(o=null){return `<div class="field-row">${field('recipient_name','Recipient name · optional',o?.recipient?.name??draft.recipient_name??'','text','maxlength="200"')}${field('recipient_phone','Recipient phone · optional',o?.recipient?.phone??draft.recipient_phone??'','text','maxlength="40"')}</div>${field('address','Delivery address · optional',o?.address?.line1??draft.address??'','text','maxlength="1000"')}`}
  function recent() {return `<section class="panel pos-recent"><div class="section-heading"><h2>Recent POS orders</h2>${button('refresh','Refresh')}</div>${orders.length?`<div class="table-wrap"><table class="data-table pos-table"><thead><tr><th>Order / client</th><th>Source</th><th>Payment</th><th>Total</th><th></th></tr></thead><tbody>${orders.map(o=>`<tr><td>${esc(o.reference)}<small>${esc(o.buyer?.name||'Client not recorded')}</small></td><td>${esc(salesSource(o))}<small>${esc(o.event_name||o.fulfillment_date)}</small></td><td>${esc(o.payment_status.replaceAll('_',' '))}<small>${esc(fulfillmentStatus(o).replaceAll('_',' '))}${o.refund_label?' · Refund marked':''}${o.deferred_delivery?` · ${esc(deliveryStatusText(o))}`:''}</small></td><td>${money(o.total_cents)}</td><td>${button('receipt','Open',`data-id="${o.id}"`)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Your pop-up sales and direct orders will appear here.</p>'}</section>`}
+ function directStockLimit(productId, excluded = null) {
+  if (role === 'owner' || itemStock[productId] == null) return 10000;
+  const reserved = editing?.items.filter(item => item.product_id === productId).reduce((n, item) => n + item.quantity, 0) || 0;
+  const inBasket = items.filter(item => item !== excluded && item.product_id === productId).reduce((n, item) => n + item.quantity, 0);
+  return Math.max(0, Math.min(10000, itemStock[productId] + reserved - inBasket));
+ }
+ function directStockCaption(product) {
+  const remaining = itemStock[product.id];
+  const days = `${product.lead_days || 0} production days`;
+  return remaining == null ? days : `${remaining ? remaining + ' in stock' : 'Out of stock'} · ${days}`;
+ }
  function cartLimit(item){
-  if(source!=='popup')return 10000;
+  if(source!=='popup')return directStockLimit(item.product_id, item);
   const other=items.filter(i=>i!==item),s=item.product_id?event()?.stock.find(s=>s.product_id===item.product_id):event()?.custom_stock.find(s=>s.id===item.custom_event_item_id);
   let limit=Math.min(10000,Math.max(0,(s?.remaining||0)-other.filter(i=>item.product_id?i.product_id===item.product_id:i.custom_event_item_id===item.custom_event_item_id).reduce((n,i)=>n+i.quantity,0)));
   if(s?.options_tracked)for(const g of s.option_groups)for(const c of g.choices){const selected=item.selections?.[g.id]?.[c.id]||0;if(selected)limit=Math.min(limit,c.active===false?0:Math.floor((c.remaining-other.filter(i=>item.product_id?i.product_id===item.product_id:i.custom_event_item_id===item.custom_event_item_id).reduce((n,i)=>n+i.quantity*(i.selections?.[g.id]?.[c.id]||0),0))/selected))}
@@ -86,10 +97,10 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
   return `${editing?renderEditHeading():`<div class="pos-tabs" aria-label="Sales type">${['popup','direct_message'].map(s=>`<button type="button" class="button button-secondary" data-pos="source" data-source="${s}" aria-pressed="${source===s}">${s==='popup'?'Pop-up sale':'Direct order'}</button>`).join('')}</div>`}
    <form id="pos-sale-form"><div class="pos-layout"><section class="panel pos-products-panel"><div class="pos-entry-title"><h2>${source==='popup'?'Event counter':'Choose products'}</h2>${source==='direct_message'?button('custom','+ Custom item'):''}</div>
    ${source==='popup'?`<div class="pos-event-select">${select('event_id','Selling at',opt('','Choose an event',eventId)+events.filter(eventReady).map(e=>opt(e.id,e.name,eventId)).join(''))}</div>${eventId&&!eventReady(event())?'<p class="notice">The selected event is no longer open. Choose another event to start a new sale.</p>':!events.some(eventReady)?`<p class="notice">No event is open today. ${role==='owner'?'Prepare an event under Event setup, then return here to sell.':'Ask the owner to set up an event for today.'}</p>`:''}`:''}
-   ${field('search','Find a product',search,'search','autocomplete="off"')}<div class="pos-catalog">${catalog.map(p=>{const s=stock.find(s=>s.product_id===p.id);return `<button type="button" class="pos-product" data-pos="add" data-id="${p.id}" ${source==='popup'&&(!stockLeft(s)||event()?.closed)?'disabled':''}><strong>${esc(p.name)}</strong><span>${money(source==='popup'?s.price_cents:p.price_cents)}</span><small>${source==='popup'?`${stockLeft(s)} left at event`:`${p.lead_days||0} production days`}</small></button>`}).join('')}${customStock.map(s=>`<button type="button" class="pos-product" data-pos="add-event-custom" data-id="${s.id}" ${!stockLeft(s)||event()?.closed?'disabled':''}><strong>${esc(s.name)}</strong><span>${money(s.price_cents)}</span><small>${stockLeft(s)} left at event · Custom product</small></button>`).join('')}${!catalog.length&&!customStock.length?'<p class="muted">No products selected for this view.</p>':''}</div></section>
+   ${field('search','Find a product',search,'search','autocomplete="off"')}<div class="pos-catalog">${catalog.map(p=>{const s=stock.find(s=>s.product_id===p.id);return `<button type="button" class="pos-product" data-pos="add" data-id="${p.id}" ${source==='popup'&&(!stockLeft(s)||event()?.closed)?'disabled':''}><strong>${esc(p.name)}</strong><span>${money(source==='popup'?s.price_cents:p.price_cents)}</span><small>${source==='popup'?`${stockLeft(s)} left at event`:esc(directStockCaption(p))}</small></button>`}).join('')}${customStock.map(s=>`<button type="button" class="pos-product" data-pos="add-event-custom" data-id="${s.id}" ${!stockLeft(s)||event()?.closed?'disabled':''}><strong>${esc(s.name)}</strong><span>${money(s.price_cents)}</span><small>${stockLeft(s)} left at event · Custom product</small></button>`).join('')}${!catalog.length&&!customStock.length?'<p class="muted">No products selected for this view.</p>':''}</div></section>
    <section class="panel pos-basket-panel"><h2>${source==='popup'?'Your sale':'Direct order'}</h2><ul class="pos-cart">${items.map((item,index)=>`<li data-cart-line="${index}"><div class="pos-cart-info"><strong>${esc(item.name)}</strong><p class="pos-unit-price"><strong data-unit-price>${money(item.unit_price_cents)}</strong> <small>each</small></p><p class="pos-line-total" data-line-total ${item.quantity===1?'hidden':''}><strong>${money(item.quantity*item.unit_price_cents)}</strong> for ${item.quantity}</p>${item.description?`<small class="pos-cart-description">${esc(item.description)}</small>`:''}${source==='direct_message'&&!item.product_id?field(`price_${index}`,'Unit price · PHP',amount(item.unit_price_cents),'number','min="0" step="0.01" required'):''}</div><div class="pos-cart-controls"><span class="option-stepper pos-quantity"><button type="button" data-pos="quantity" data-index="${index}" data-delta="-1" aria-label="Decrease ${esc(item.name)} quantity" ${item.quantity<=1?'disabled':''}>&minus;</button><input name="qty_${index}" aria-label="${esc(item.name)} quantity" type="number" value="${item.quantity}" min="1" max="${Math.max(1,cartLimit(item))}" step="1" inputmode="numeric" required><button type="button" data-pos="quantity" data-index="${index}" data-delta="1" aria-label="Increase ${esc(item.name)} quantity" ${item.quantity>=cartLimit(item)?'disabled':''}>+</button></span>${button('remove','&times;',`data-index="${index}" aria-label="Remove ${esc(item.name)}"`)}</div></li>`).join('')||'<li class="pos-empty">Choose products to start.</li>'}</ul>
    <div class="field-row">${select('discount_kind','Discount',['none','percent','fixed'].map(k=>opt(k,{none:'No discount',percent:'Percentage',fixed:'Amount · PHP'}[k],draft.discount_kind||'none')).join(''))}${field('discount_value','Discount value',draft.discount_value||'0','number','min="0" step="0.01"')}</div>
-   ${source==='direct_message'?`<div class="field-row">${field('fulfillment_date','Fulfillment date',draft.fulfillment_date||manilaDate(),'date','required')}${select('method','Fulfillment',opt('pickup','Pickup',draft.method||'pickup')+opt('delivery','Delivery',draft.method))}</div>${draft.method==='delivery'?`<label class="check-field"><input type="checkbox" name="delivery_fee_pending" ${draft.delivery_fee_pending?'checked':''}><span>Delivery fee pending · collect separately later</span></label>${draft.delivery_fee_pending?'<p class="help-text">Collect full product payment now. Enter the exact courier charge and record its payment later.</p>':field('delivery_fee','Delivery fee · PHP',draft.delivery_fee||'0','number','min="0" step="0.01" required')}${deliveryFields()}`:''}${role==='owner'?`<details><summary>Owner date override</summary><label class="check-field"><input type="checkbox" name="override_dates" ${draft.override_dates?'checked':''}><span>Override lead times and closed dates</span></label>${field('override_reason','Reason for override · optional',draft.override_reason||'','text','maxlength="500"')}<p class="help-text">Stock limits still apply.</p></details>`:''}<p class="help-text">Unpaid orders reserve stock until you cancel them.</p>`:''}
+   ${source==='direct_message'?`<div class="field-row">${field('fulfillment_date','Fulfillment date',draft.fulfillment_date||manilaDate(),'date','required')}${select('method','Fulfillment',opt('pickup','Pickup',draft.method||'pickup')+opt('delivery','Delivery',draft.method))}</div>${draft.method==='delivery'?`<label class="check-field"><input type="checkbox" name="delivery_fee_pending" ${draft.delivery_fee_pending?'checked':''}><span>Delivery fee pending · collect separately later</span></label>${draft.delivery_fee_pending?'<p class="help-text">Collect full product payment now. Enter the exact courier charge and record its payment later.</p>':field('delivery_fee','Delivery fee · PHP',draft.delivery_fee||'0','number','min="0" step="0.01" required')}${deliveryFields()}`:''}${role==='owner'?`<details><summary>Order overrides</summary>${field('override_reason','Reason for override · optional',draft.override_reason||'','text','maxlength="500"')}<p class="help-text">Review the order to confirm any date, daily quantity or stock exceptions.</p></details>`:''}<p class="help-text">Unpaid orders reserve stock until you cancel them.</p>`:''}
    <details class="pos-customer" ${source==='direct_message'?'open':''}><summary>Client details · all optional</summary>${customerFields()}</details><label class="field">Order notes · optional<textarea name="instructions" maxlength="2000">${esc(draft.instructions||'')}</textarea></label><div class="pos-total"><span>Estimated total</span><span data-estimate>${money(estimate())}</span></div><button class="button block pos-desktop-review" type="submit" ${!items.length?'disabled':''}>${editing?'Review changes':source==='popup'?'Review sale':'Review order'}</button></section></div></form>${mobileDock()}`;
  }
  function renderEditHeading(){return `<div class="pos-edit-heading"><div><h2>Editing ${esc(editing.reference)}</h2><p>Changes are saved after you review and confirm them.</p></div>${button('edit-cancel','Cancel edits')}</div>`}
@@ -99,7 +110,7 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
   items=structuredClone(o.items).map(i=>({...i,description:i.description||(i.selection_labels||[]).map(c=>`${c.group}: ${c.quantity} × ${c.label}`).join(' · ')}));
   draft={...o.buyer,fulfillment_date:o.fulfillment_date,method:o.method,recipient_name:o.recipient?.name||'',recipient_phone:o.recipient?.phone||'',address:o.address?.line1||'',instructions:o.instructions||'',
    discount_kind:o.discount?.kind||'none',discount_value:o.discount?.kind==='percent'?String(o.discount.value):amount(o.discount?.value||0),delivery_fee:amount(o.delivery_cents),delivery_fee_pending:o.deferred_delivery&&o.delivery_payment_status==='pending',
-   email_notifications:Boolean(o.email_notifications),override_dates:Boolean(o.override_dates),override_reason:o.override_reason||''};
+   email_notifications:Boolean(o.email_notifications),override_reason:o.override_reason||''};
  }
  function renderEditReview(){
   return `<section class="panel pos-review"><h2>Review changes · ${esc(editing.reference)}</h2><ul class="pos-review-lines">${quote.items.map(i=>`<li><span>${i.quantity} × ${esc(i.name)}${i.description?`<small> · ${esc(i.description)}</small>`:''}</span><strong>${money(i.line_total_cents)}</strong></li>`).join('')}</ul><p>Subtotal: ${money(quote.subtotal_cents)} · Discount: ${money(quote.discount_cents)} · Delivery: ${quote.delivery_payment_status==='pending'?'Fee pending':money(quote.delivery_cents)}</p><div class="pos-total"><span>Previous total</span><span>${money(editing.total_cents)}</span></div><div class="pos-total"><span>New total</span><span>${money(quote.total_cents)}</span></div><p>${esc(quote.fulfillment_date)} · ${esc(quote.method)}${draft.name?` · ${esc(draft.name)}`:''}</p><p class="notice">${editing.payment_status==='paid'?'This order stays Paid. Settle any payment difference manually. Sales and accounting use the revised amounts.':'This order stays awaiting payment. The same customer link will show the updated total.'}</p>${quote.deferred_delivery?`<p>${esc(deliveryStatusText(quote))}</p>`:''}<form id="pos-confirm-form"><label class="field">Reason for changes · optional<textarea name="amendment_reason" maxlength="4000"></textarea></label><div class="pos-actions">${button('back','Back to edit',pending?'disabled':'')}<button type="submit" class="button">${pending?'Retry saving changes':'Save changes'}</button></div></form></section>`;
@@ -171,7 +182,7 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
    : event()?.stock.find(stock => stock.product_id === p.id);
  }
  function optionQuantityLimit(p) {
-  if (source !== 'popup') return 10000;
+  if (source !== 'popup') return directStockLimit(p.id);
   const reserved = items.filter(item => sameOptionItem(item, p)).reduce((sum, item) => sum + item.quantity, 0);
   const byGroup = (p.option_groups || []).map(group => {
    const available = group.choices.filter(choice => choice.active !== false)
@@ -259,7 +270,7 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
   }
   if(registerPending){root.insertAdjacentHTML('beforeend','<div class="notice"><p>The last save is unconfirmed. Retry to check and save it once.</p>'+button('register-retry','Retry this save')+'</div>');root.querySelectorAll('input,select,textarea,button').forEach(el=>{if(el.dataset.pos!=='register-retry')el.disabled=true})}
  }
- async function refresh(){const data=await api('pos_bootstrap');events=data.events||[];orders=data.orders||[];registerConfig=data.register_config||defaultPOSConfig();cashSessions=data.cash_sessions||[];if(!eventReady(event())&&!items.length)eventId=events.find(eventReady)?.id||'';}
+ async function refresh(){const data=await api('pos_bootstrap');events=data.events||[];orders=data.orders||[];itemStock=data.item_stock||{};registerConfig=data.register_config||defaultPOSConfig();cashSessions=data.cash_sessions||[];if(!eventReady(event())&&!items.length)eventId=events.find(eventReady)?.id||'';}
  function addCartItems(additions) {
   const variant = selections => JSON.stringify(Object.entries(selections || {}).sort(([a], [b]) => a.localeCompare(b))
    .map(([key, values]) => [key, Object.entries(values).filter(([, count]) => count > 0).sort(([a], [b]) => a.localeCompare(b))]));
@@ -466,16 +477,16 @@ export async function mountPOS(root,{api:remoteApi,role,connected,products=[],se
     const snapshot=JSON.stringify(sale);
     const isCurrent=()=>screen==='review' ? Boolean($('#pos-confirm-form')?.isConnected) :
      form.isConnected&&JSON.stringify(basePayload())===snapshot;
-    const reviewDate=deliveryDateReview(sale,{isCurrent});
-    const preview=await reviewDate(approval=>api(editing?'pos_preview_edit':'pos_quote',{...payload,...approval}));
+    const reviewOverrides=orderOverrideReview(sale,{isCurrent,allowOverrides:role==='owner'&&source==='direct_message'});
+    const preview=await reviewOverrides(approval=>api(editing?'pos_preview_edit':'pos_quote',{...payload,...approval}));
     if(!preview||!isCurrent())return;
-    reviewedSale={payload,reviewDate};quote=preview;screen='review';
+    reviewedSale={payload,reviewOverrides};quote=preview;screen='review';
    }
    else if(form.id==='pos-confirm-form'){
     if(!pending)pending={...reviewedSale.payload,expected_quote:quote,idempotency_key:submissionKey,...(editing?{reason:value(form,'amendment_reason')||'N/A'}:value(form,'payment_state')==='paid'?{payment:readPayment(form,quote.total_cents)}:{})};
     const updating=Boolean(editing),editedId=editing?.id;
     try{
-     const result=await reviewedSale.reviewDate(approval=>api(updating?'pos_update_order':'pos_create_order',{...pending,...approval}));
+     const result=await reviewedSale.reviewOverrides(approval=>api(updating?'pos_update_order':'pos_create_order',{...pending,...approval}));
      if(!result){pending=null;reviewedSale=null;quote=null;screen='sale';mobilePane='basket';return}
      await saved(result);
     }catch(e){
