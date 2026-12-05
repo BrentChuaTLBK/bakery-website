@@ -185,3 +185,18 @@
   white-space: nowrap;
 }
 .direct-order-link .help-text { margin: 0; font-weight: 400; }
+.admin-workspace:has(#product-stock-manager){margin-block:0}
+.stock-panel{max-width:850px}
+.stock-toolbar{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-top:15px}
+.stock-toolbar .field{flex:1;max-width:360px;margin:0}
+.stock-toolbar button,.stock-controls button{min-height:44px;white-space:nowrap}
+.stock-rows .stock-row{grid-template-columns:52px minmax(0,1fr) minmax(236px,260px)}
+.stock-row[hidden]{display:none}
+.stock-row .quantity-photo{width:52px;height:52px}
+.stock-state{display:block;font-size:12px;color:var(--caramel)}
+.stock-controls small{display:block;margin-top:6px;color:var(--muted);font-size:12px;line-height:1.4}
+.stock-controls input{min-height:44px}
+@media(max-width:650px){
+  .stock-rows .stock-row{grid-template-columns:52px minmax(0,1fr);gap:8px 12px}
+  .stock-controls{grid-column:1/-1}
+}

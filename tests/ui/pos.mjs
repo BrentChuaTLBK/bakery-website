@@ -43,6 +43,10 @@ const mock=completeClientFixture(original,`
   if(action==='admin_bootstrap')return {...d,role:window.fixtureRole};
   if(action==='pos_bootstrap'){if(window.closeEventId){const target=d.events.find(e=>e.id===window.closeEventId);target.closed=true;window.closeEventId=null;}return {events:d.events,orders:d.orders,cash_sessions:d.cash_sessions,register_config:d.register_config};}
   if(action==='pos_quote'||action==='pos_preview_edit'){
+   if(window.posOverrideIssues&&p.source==='direct_message'){
+    if(!p.review_overrides)throw Error('Order override review was not requested.');
+    if(JSON.stringify(p.confirmed_overrides)!==JSON.stringify(window.posOverrideIssues))throw Object.assign(Error(JSON.stringify(window.posOverrideIssues)),{code:'TLB04'});
+   }
    if(action==='pos_preview_edit'&&d.orders.find(o=>o.id===p.order_id)?.revision!==p.revision)throw Error('This order changed. Reopen it before editing.');
    if(p.source==='popup'&&d.events.find(e=>e.id===p.event_id)?.closed)throw Error('Choose an open pop-up event.');
    const items=p.items.map(i=>{const product=d.products.find(x=>x.id===i.product_id),event=d.events.find(e=>e.id===p.event_id),s=i.custom_event_item_id?event?.custom_stock.find(x=>x.id===i.custom_event_item_id):event?.stock.find(x=>x.product_id===i.product_id);const extra=(p.source==='popup'&&s?.options_tracked?s.option_groups:product?.option_groups)?.reduce((sum,g)=>sum+g.choices.reduce((sum,c)=>sum+(i.selections?.[g.id]?.[c.id]||0)*c.surcharge_cents,0),0)||0;
@@ -210,14 +214,28 @@ try{
   await page.locator('[name=social_username]').fill('@draft-client');await page.locator('[data-pos=section][data-section=orders]').click();await page.locator('[data-pos=section][data-section=sell]').click();await basket();assert.equal(await page.locator('[name=social_username]').inputValue(),'@draft-client');await page.locator('[name=social_username]').fill('');
   await page.screenshot({path:join(out,`direct-order-${width}.png`)});
   if(role==='owner'){
-   await page.getByText('Owner date override',{exact:true}).click();
-   await page.locator('[name=override_dates]').check();
+   await page.getByText('Order overrides',{exact:true}).click();
    const reason=page.getByLabel('Reason for override · optional',{exact:true});
    assert.equal(await reason.inputValue(),'');assert.equal(await reason.evaluate(el=>el.required),false);
+   await page.evaluate(()=>{window.posOverrideIssues={booking_date:'Pickup is closed on this date.',daily_p1:'Brownies have one unit left in the daily quantity.',stock_p1:'Brownies are out of stock.'};});
+   await page.getByRole('button',{name:'Review order',exact:true}).click();
+   const popup=page.getByRole('dialog',{name:'Confirm order overrides'});
+   await popup.waitFor();
+   assert.match(await popup.innerText(),/Pickup is closed[\s\S]*daily quantity[\s\S]*out of stock/);
+   if(width===390)await popup.screenshot({path:join(out,'order-overrides-iphone.png')});
+   await popup.getByRole('button',{name:'Keep editing'}).click();
+   await popup.waitFor({state:'hidden'});
+   assert.equal(await page.getByRole('button',{name:'Create direct order',exact:true}).count(),0);
   }
-  await page.getByRole('button',{name:'Review order',exact:true}).click();await page.getByRole('button',{name:'Create direct order',exact:true}).click();await page.locator('#pos-payment-form').waitFor();
+  await page.getByRole('button',{name:'Review order',exact:true}).click();
+  if(role==='owner')await page.getByRole('button',{name:'Confirm overrides',exact:true}).click();
+  await page.getByRole('button',{name:'Create direct order',exact:true}).click();await page.locator('#pos-payment-form').waitFor();
   let saved=await page.evaluate(()=>window.posOrders[0]);assert.equal(saved.source,'direct_message');assert.equal(saved.buyer.name,'');assert.equal(saved.payment_deadline,null);assert.equal(saved.total_cents,30000);
-  if(role==='owner'){assert.equal(saved.override_dates,true);assert.equal(saved.override_reason,'');}
+  if(role==='owner'){
+   assert.deepEqual(saved.confirmed_overrides,await page.evaluate(()=>window.posOverrideIssues));
+   assert.equal(saved.override_reason,'');
+   await page.evaluate(()=>{window.posOverrideIssues=null;});
+  }
   await page.locator('[data-pos=details]').click();await page.locator('#pos-details-form [name=name]').fill('Optional client');await page.locator('[name=social_platform]').selectOption('Instagram');await page.locator('[name=social_username]').fill('@example');await page.getByRole('button',{name:'Save details',exact:true}).click();await page.locator('#pos-payment-form').waitFor();
   saved=await page.evaluate(()=>window.posOrders[0]);assert.equal(saved.buyer.social_username,'@example');assert.equal(saved.payment_status,'awaiting_payment');
   const editId=saved.id,editReference=saved.reference,editLink=await page.locator('[data-share-link]').inputValue(),orderCount=await page.evaluate(()=>window.posOrders.length);
@@ -235,7 +253,7 @@ try{
   await page.getByRole('button',{name:'Review changes',exact:true}).click();await page.locator('[name=amendment_reason]').fill('Customer added one cake');
   await page.evaluate(()=>window.loseEditResponse=true);await page.getByRole('button',{name:'Save changes',exact:true}).click();await page.locator('#pos-payment-form').waitFor();
   saved=await page.evaluate(()=>window.posOrders[0]);assert.equal(saved.id,editId);assert.equal(saved.reference,editReference);assert.equal(saved.total_cents,52500);assert.equal(saved.payment_status,'awaiting_payment');
-  if(role==='owner'){assert.equal(saved.override_dates,true);assert.equal(saved.override_reason,'');}
+  if(role==='owner')assert.equal(saved.override_reason,'');
   assert.equal(await page.locator('[data-share-link]').inputValue(),editLink);assert.equal(await page.evaluate(()=>window.posOrders.length),orderCount);
   assert.equal(await page.evaluate(()=>window.posCalls.filter(c=>c.action==='pos_update_order').length),1);
   assert.equal(await page.evaluate(()=>window.posCalls.some(c=>c.action==='pos_find_edit')),true);
