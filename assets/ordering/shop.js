@@ -10,13 +10,13 @@ import {renderOrderItemPhoto,bindOrderItemPhotos} from './order-item-photos.js?v
 import {copyOrderId} from './copy-order-id.js?v=short-order-id-1';
 import {catalogProductGroups,productCategoryIds} from './catalog-ordering.js?v=multi-category-1';
 import {displayPaymentStatus,fulfillmentStatus,isPaymentClosed} from './refund-status.js?v=website-editor-20261127';
-import {basketDateAdvice} from './basket-dates.js?v=per-item-stock-2';
+import {basketDateAdvice} from './basket-dates.js?v=flavor-stock-1';
 import {basketSelectionKey,updateBasketLine} from './basket-edit.js?v=approved-20261002-1';
 import {mountCustomerCalendar} from './customer-calendar.js?v=booking-advice-1';
 import {syncCheckoutFields,socialContactMessage} from './checkout-fields.js?v=social-contact-1';
 import {visibleProductLabel} from './product-label.js';
 import {api,auth,ready,configured,money,escapeHtml as esc,formatDate,toast,upload} from './client.js?v=approved-20261002-1';
-import {dateInManila,addDays,availability,selectionPrice,selectionLabels,earliestLeadDate,deliveryRestriction,deliveryZone,customerBookingWindow,customerDateIssue,allowsSameDay,sameDayBasketEligible,stockRemaining} from './shop-rules.js?v=per-item-stock-2';
+import {dateInManila,addDays,availability,selectionPrice,selectionLabels,earliestLeadDate,deliveryRestriction,deliveryZone,customerBookingWindow,customerDateIssue,allowsSameDay,sameDayBasketEligible,stockRemaining,flavorRemaining,flavorStockIssue} from './shop-rules.js?v=flavor-stock-1';
 import {showLoading,finishLoading} from './loading-state.js?v=loading-1';
 import {closeAfterTransition} from './dialog-motion.js';
 const $=s=>document.querySelector(s), app=$('#app');
@@ -64,6 +64,9 @@ function stockMessage(product) {
   const remaining = stockRemaining(product);
   return remaining === 0 ? 'Out of stock.' : `Only ${remaining} in stock.`;
 }
+function lineFlavorStockIssue(product,line,index) {
+  return flavorStockIssue(product,[...state.items.filter((_,i)=>i!==index),line],line.selections);
+}
 function issues() {
   return state.items.flatMap(line => {
     const product = lineProduct(line);
@@ -74,6 +77,8 @@ function issues() {
     if (total > stockRemaining(product)) messages.push(`${product.name} · ${stockMessage(product)} Adjust your basket quantity.`);
     else if (!a.available) messages.push(`${product.name} · ${a.reason}`);
     else if (total < product.min_quantity) messages.push(`${product.name} · Add at least ${product.min_quantity} across your selected options.`);
+    const flavorIssue = flavorStockIssue(product,state.items);
+    if (flavorIssue) messages.push(`${product.name} · ${flavorIssue}`);
     else if (state.fulfillment_date && total > a.remaining) messages.push(`${product.name} · Only ${a.remaining} available on this date.`);
     try { selectionPrice(product, line.selections); } catch (error) { messages.push(`${product.name} · ${error.message}`); }
     return messages;
@@ -119,9 +124,10 @@ function basketAdviceMarkup(){const a=basketDateAdvice(state.items,catalog.produ
 function renderCart(){customerCalendar?.update({value:state.fulfillment_date,settings:catalog.settings,method:state.method,allowSameDay:sameDayEligible()});updateFulfillment();const count=state.items.reduce((s,l)=>s+l.quantity,0),errors=issues();$('#cart').innerHTML=`<div class="cart-head"><h2 class="no-margin">Your basket</h2><span class="cart-count">${count}</span></div>${!count?`<div class="empty-state"><div class="empty-icon">${icon}</div><h3>A little room for something sweet</h3><p style="font-size:11px">Pick a treat from the menu<br>and make it yours.</p></div>`:state.items.map((line,i)=>`<div class="cart-line"><div><h3>${esc(lineProduct(line)?.name||line.name||'Unavailable item')}</h3>${lineProduct(line)?.pickup_only===true?'<span class="badge pickup-only-badge">Pickup only</span>':''}<div class="cart-options">${esc(lineProduct(line)?selectionLabels(lineProduct(line),line.selections).join('\n'):'Please remove this item.')}</div><div style="margin-top:9px"><div class="quantity-control"><button data-qty="${i}" data-delta="-1" aria-label="Decrease ${esc(line.name||'item')} quantity">−</button><span>${line.quantity}</span><button data-qty="${i}" data-delta="1" aria-label="Increase ${esc(line.name||'item')} quantity">+</button></div>${lineProduct(line)?.active?`<button type="button" data-edit="${i}" class="remove-line">Edit options</button>`:''}<button data-remove="${i}" class="remove-line">Remove</button></div></div><span class="line-price">${money(linePrice(line)*line.quantity)}</span></div>`).join('')}
   ${basketAdviceMarkup()}${errors.length?`<div class="notice danger" style="margin-top:16px">${[...new Set(errors)].map(esc).join('<br>')}</div>`:''}${count?amountLines():''}<button id="checkout-button" class="button block" ${!count||catalog.settings.paused||errors.length||(!configured&&!demo)?'disabled':''}>${demo?'Preview checkout':'Continue to checkout'} <span aria-hidden="true">→</span></button><p class="cart-footnote">${count&&state.fulfillment_date?`${formatDate(state.fulfillment_date)} · ${statusLabel(state.method)}`:'Select your date before checkout'}<br>Full payment · Confirmed after manual review</p>`;
   document.querySelectorAll('[data-qty]').forEach(button => {
-    const product = lineProduct(state.items[Number(button.dataset.qty)]);
+    const index = Number(button.dataset.qty), line = state.items[index], product = lineProduct(line);
     const increasing = button.dataset.delta === '1';
-    if (increasing && (!product || basketQuantity(product.id) >= stockRemaining(product))) button.disabled = true;
+    if (increasing && (!product || basketQuantity(product.id) >= stockRemaining(product) ||
+      lineFlavorStockIssue(product,{...line,quantity:line.quantity+1},index))) button.disabled = true;
     button.onclick = () => changeBasketQuantity(button);
   });
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>openProduct(state.items[+b.dataset.edit].product_id,+b.dataset.edit));
@@ -133,10 +139,12 @@ function renderCart(){customerCalendar?.update({value:state.fulfillment_date,set
 }
 async function refreshProductStock(product) {
   if (demo || !Object.hasOwn(product, 'stock_remaining')) return;
-  const {stock_remaining} = await api('product_stock_available', {product_id: product.id});
-  product.stock_remaining = stock_remaining;
+  const action = product.option_groups?.length && Object.hasOwn(product,'flavor_stock') ?
+    'product_flavor_stock_available' : 'product_stock_available';
+  const stock = await api(action, {product_id: product.id});
+  Object.assign(product,stock);
   const latest = catalog.products.find(p => p.id === product.id);
-  if (latest) latest.stock_remaining = stock_remaining;
+  if (latest) Object.assign(latest,stock);
   if ($('#product-grid')) renderProducts();
 }
 async function changeBasketQuantity(button) {
@@ -151,6 +159,11 @@ async function changeBasketQuantity(button) {
       if (basketQuantity(product.id) >= stockRemaining(product)) {
         renderCart();
         throw new Error(`${product.name} · ${stockMessage(product)}`);
+      }
+      const flavorIssue = lineFlavorStockIssue(product,{...line,quantity:line.quantity+delta},index);
+      if (flavorIssue) {
+        renderCart();
+        throw new Error(flavorIssue);
       }
     } catch (error) {
       if (button.isConnected) button.disabled = false;
@@ -201,6 +214,14 @@ function openProduct(id,editIndex=null,draft=null){
   stockNote.setAttribute('role', 'status');
   quantityInput.setAttribute('aria-describedby', stockNote.id);
   dialog.querySelector('.product-dialog-bottom').prepend(stockNote);
+  const optionStatus = [...dialog.querySelectorAll('input[data-group]')].map(input=>{
+    const status = document.createElement('span');
+    status.className = 'option-sold-out';
+    status.textContent = 'Out of stock';
+    status.hidden = true;
+    input.closest('.option-choice').querySelector('label').append(status);
+    return {input,status};
+  });
   const stockLimit = () => Math.max(0, stockRemaining(p) - basketQuantity(id, editIndex));
   const quantityLimit = () => Math.min(999, Math.max(original?.quantity || 0, stockLimit()));
   let checkingStock = false;
@@ -208,19 +229,22 @@ function openProduct(id,editIndex=null,draft=null){
   function refresh(){
     const quantity = quantityInput.valueAsNumber, limit = quantityLimit();
     const currentAvailability = availability(p, state.fulfillment_date, catalog.settings, catalog.inventory, new Date(), state.method);
+    const candidate = {product_id:p.id,name:p.name,quantity,selections:selected};
+    const flavorIssue = lineFlavorStockIssue(p,candidate,editIndex);
     quantityInput.max = String(Math.max(1, limit));
-    const validQuantity = quantityInput.validity.valid && quantity <= limit;
+    const validQuantity = quantityInput.validity.valid && quantity <= limit && !flavorIssue;
     const stock = stockRemaining(p);
-    const soldOut = stock === 0 && !editing;
+    const soldOut = currentAvailability.reason === 'Out of stock' && !editing;
     quantityInput.disabled = soldOut;
     quantityInput.setAttribute('aria-invalid',String(!soldOut && !validQuantity));
     dialog.querySelector('[data-product-quantity-delta="-1"]').disabled=soldOut||!Number.isFinite(quantity)||quantity<=1;
-    dialog.querySelector('[data-product-quantity-delta="1"]').disabled=quantity>=limit;
+    dialog.querySelector('[data-product-quantity-delta="1"]').disabled=soldOut||quantity>=limit||
+      !!lineFlavorStockIssue(p,{...candidate,quantity:quantity+1},editIndex);
     const badge = dialog.querySelector('[data-product-availability]');
     badge.textContent = productAvailabilityText(currentAvailability);
     badge.classList.toggle('danger', !currentAvailability.available);
     const available = stockLimit();
-    let stockHint = '';
+    let stockHint = flavorIssue;
     if (Number.isFinite(stock) && stock > 0 && quantity > available && !validQuantity) {
       stockHint = !available ? 'Your basket already has all the available stock.' :
         `${stockMessage(p)} ${available < stock ? `You can add ${available} more.` : `Choose ${available} or fewer.`}`;
@@ -243,11 +267,19 @@ function openProduct(id,editIndex=null,draft=null){
         stepper.querySelector('[data-option-delta="-1"]').disabled=count===0;
       });
     }
+    for (const {input,status} of optionStatus) {
+      const empty = flavorRemaining(p,input.dataset.group,input.dataset.choice) === 0;
+      status.hidden = !empty;
+      if (input.type === 'radio') input.disabled = empty;
+      else if (empty) {
+        input.disabled = !Number(input.value);
+        input.closest('.option-stepper').querySelector('[data-option-delta="1"]').disabled = true;
+      }
+    }
     $('#detail-price').textContent=money(price);
     addButton.textContent = checkingStock ? 'Checking stock…' : soldOut ? 'Out of stock' :
       (editing?'Save changes':'Add to basket')+(validQuantity?' · '+money(price*quantity):'');
     addButton.disabled = checkingStock || (!currentAvailability.available && !editing) || !validQuantity;
-    const candidate={product_id:p.id,name:p.name,quantity:Number($('#product-quantity').value),selections:selected};
     const items=state.items.filter((_,i)=>i!==editIndex);
     const advice=validQuantity&&state.fulfillment_date===dateInManila()&&!allowsSameDay(p)?basketDateAdvice([...items,candidate],catalog.products,catalog.inventory,catalog.settings,state.fulfillment_date,p.pickup_only?'pickup':state.method):null;
     nextDate=advice?.earliest||'';dateAction.hidden=!nextDate;dateAction.textContent=nextDate?`${p.name} needs a later date. Use ${formatDate(nextDate)}${p.pickup_only&&state.method==='delivery'?' · Pickup':''}`:'';
@@ -290,11 +322,11 @@ function openProduct(id,editIndex=null,draft=null){
       const selections = structuredClone(selected);
       checkingStock = true;
       refresh();
-      if (!original || quantity > original.quantity) {
+      if (!original || quantity > original.quantity || basketSelectionKey(selections) !== basketSelectionKey(original.selections)) {
         await refreshProductStock(p);
         if (!addButton.isConnected || !dialog.open || dialog.inert) return;
         if (quantity !== quantityInput.valueAsNumber || basketSelectionKey(selections) !== basketSelectionKey(selected)) return;
-        if (quantity > stockLimit()) {
+        if (quantity > stockLimit() || lineFlavorStockIssue(p,{product_id:id,quantity,selections},editIndex)) {
           renderCart();
           return;
         }

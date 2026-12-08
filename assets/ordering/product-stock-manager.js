@@ -1,4 +1,5 @@
 const maximumStock = 1000000;
+const stockKey = (product, group, choice) => JSON.stringify([product,group??null,choice??null]);
 
 function stockLabel(remaining) {
   if (remaining == null) return 'No limit';
@@ -13,7 +14,7 @@ export function mountProductStock(root, {api, products, connected, safeImage, es
   }
 
   root.innerHTML = `<section class="panel stock-panel">
-    <p class="help-text">Enter the units available after existing reservations. Website and direct orders pull from the same stock. Enter 0 for out of stock or leave the quantity blank for no limit.</p>
+    <p class="help-text">Enter the units available after existing reservations. Website and direct orders share product and flavor limits. Enter 0 for out of stock or leave a quantity blank for no limit.</p>
     <div class="stock-toolbar">
       <label class="field">Search products<input type="search" data-stock-search autocomplete="off" aria-controls="stock-products"></label>
       <button type="button" class="button button-secondary" data-stock-refresh>Refresh stock</button>
@@ -31,35 +32,53 @@ export function mountProductStock(root, {api, products, connected, safeImage, es
   function filter() {
     const term = search.value.trim().toLowerCase();
     let visible = 0;
-    for (const form of rows.querySelectorAll('form')) {
-      form.hidden = !form.dataset.productName.includes(term);
-      if (!form.hidden) visible++;
+    for (const product of rows.querySelectorAll('[data-stock-product]')) {
+      product.hidden = !product.dataset.productName.includes(term);
+      if (!product.hidden) visible++;
     }
     status.textContent = visible ? `${visible} product${visible === 1 ? '' : 's'}` : 'No matching products.';
   }
 
-  function stockForm(product, draft) {
-    const saved = levels.get(product.id), remaining = saved?.remaining ?? null;
-    const id = `remaining-stock-${product.id}`;
-    const photo = safeImage(product.photos?.[0]);
+  function stockForm(product,drafts,group=null,choice=null) {
+    const key = stockKey(product.id,group?.id,choice?.id);
+    const saved = levels.get(key), remaining = saved?.remaining ?? null;
+    const id = `remaining-stock-${product.id}${choice ? '-'+group.id+'-'+choice.id : ''}`;
+    const name = choice ? `${product.name} · ${choice.label}` : product.name;
+    const photo = choice ? '' : safeImage(product.photos?.[0]);
+    const draft = drafts.get(key);
     const value = draft ?? (remaining === null ? '' : String(Math.max(remaining, 0)));
-    return `<form class="quantity-product stock-row" data-product="${esc(product.id)}" data-product-name="${esc(product.name.toLowerCase())}">
-      <div class="quantity-photo">${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : ''}</div>
+    const flavor = choice ? `data-group="${esc(group.id)}" data-choice="${esc(choice.id)}"` : '';
+    return `<form class="quantity-product ${choice ? 'stock-choice-row' : 'stock-row'}" data-product="${esc(product.id)}" data-stock-key="${esc(key)}" ${flavor}>
+      ${choice ? '' : `<div class="quantity-photo">${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : ''}</div>`}
       <div class="quantity-product-name">
-        <label for="${esc(id)}">${esc(product.name)}</label>
-        ${product.active ? '' : '<span class="quantity-hidden">Hidden from menu</span>'}
+        <label for="${esc(id)}">${esc(choice?.label??product.name)}</label>
+        ${(choice ? choice.active!==false : product.active) ? '' : '<span class="quantity-hidden">Hidden from menu</span>'}
         <span class="stock-state" data-stock-state>${stockLabel(remaining)}</span>
       </div>
       <div class="stock-controls">
         <div class="quantity-input-row">
           <input id="${esc(id)}" name="remaining" type="number" min="0" max="${maximumStock}" step="1"
-            inputmode="numeric" placeholder="No limit" value="${esc(value)}" aria-label="Remaining stock for ${esc(product.name)}">
-          <button class="button button-quiet" type="button" data-stock-unlimit aria-label="Remove stock limit for ${esc(product.name)}">Set no limit</button>
-          <button class="button" type="submit" aria-label="Save stock for ${esc(product.name)}">Save</button>
+            inputmode="numeric" placeholder="No limit" value="${esc(value)}" aria-label="Remaining stock for ${esc(name)}">
+          <button class="button button-quiet" type="button" data-stock-unlimit aria-label="Remove stock limit for ${esc(name)}">Set no limit</button>
+          <button class="button" type="submit" aria-label="Save stock for ${esc(name)}">Save</button>
         </div>
         <small role="status" data-stock-row-status></small>
       </div>
     </form>`;
+  }
+
+  function productRow(product,drafts,flavorsEnabled,expanded) {
+    const groups = flavorsEnabled ? (product.option_groups||[]).filter(group=>group.choices?.length) : [];
+    const options = groups.length ? `<details class="stock-flavors" data-stock-flavors="${esc(product.id)}" ${expanded ? 'open' : ''}>
+      <summary>Flavor stock</summary>
+      ${groups.map(group=>`<fieldset class="stock-flavor-group">
+        <legend>${esc(group.label)}</legend>
+        ${group.choices.map(choice=>stockForm(product,drafts,group,choice)).join('')}
+      </fieldset>`).join('')}
+    </details>` : '';
+    return `<div data-stock-product data-product-name="${esc(product.name.toLowerCase())}">
+      ${stockForm(product,drafts)}${options}
+    </div>`;
   }
 
   function setPending(value) {
@@ -73,14 +92,18 @@ export function mountProductStock(root, {api, products, connected, safeImage, es
     const drafts = new Map([...rows.querySelectorAll('form')].filter(form => {
       const input = form.elements.remaining;
       return input.value !== input.defaultValue && input.validity.valid;
-    }).map(form => [form.dataset.product, form.elements.remaining.value]));
+    }).map(form => [form.dataset.stockKey, form.elements.remaining.value]));
+    const expanded = new Set([...rows.querySelectorAll('details[open]')].map(details=>details.dataset.stockFlavors));
     setPending(true);
     try {
-      const result = await api('get_product_stock');
+      const result = await api('get_product_stock',{include_flavors:true});
       if (!root.isConnected) return;
+      const flavorsEnabled = !Array.isArray(result);
       levels.clear();
-      for (const item of result) levels.set(item.product_id, item);
-      rows.innerHTML = products.map(product => stockForm(product, drafts.get(product.id))).join('');
+      for (const item of flavorsEnabled ? [...result.products,...result.flavors] : result) {
+        levels.set(stockKey(item.product_id,item.group_id,item.choice_id),item);
+      }
+      rows.innerHTML = products.map(product=>productRow(product,drafts,flavorsEnabled,expanded.has(product.id))).join('');
       filter();
     } catch (error) {
       if (root.isConnected) status.textContent = error.message || 'Could not load stock. Refresh to try again.';
@@ -99,15 +122,19 @@ export function mountProductStock(root, {api, products, connected, safeImage, es
     event.preventDefault();
     const form = event.target, input = form.elements.remaining;
     if (pending || !form.reportValidity()) return;
-    const id = form.dataset.product;
+    const {product:productId,stockKey:key,group,choice} = form.dataset;
+    const previous = levels.get(key);
     const message = form.querySelector('[data-stock-row-status]');
     const value = input.value === '' ? null : input.valueAsNumber;
     setPending(true);
     message.textContent = 'Saving…';
     try {
-      const saved = await api('save_product_stock', {product_id:id, remaining:value, revision:levels.get(id)?.revision ?? 0});
+      const payload = {product_id:productId,remaining:value,revision:previous?.revision??0};
+      const saved = choice ?
+        await api('save_product_flavor_stock',{...payload,group_id:group,choice_id:choice,used:previous?.used??0}) :
+        await api('save_product_stock',payload);
       if (!root.isConnected) return;
-      levels.set(id, saved);
+      levels.set(key, saved);
       form.querySelector('[data-stock-state]').textContent = stockLabel(saved.remaining);
       input.defaultValue = input.value;
       message.textContent = 'Saved.';
