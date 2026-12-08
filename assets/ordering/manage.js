@@ -45,7 +45,7 @@ import { mountOrderPhotos, orderPhotosMarkup } from './order-photos.js?v=order-w
 import {mountCalendar} from './calendar-manager.js?v=unpaid-calendar-20261127';
 import {mountProduction} from './production-manager.js?v=production-summary-20261015';
 import {mountPOS} from './pos-manager.js?v=per-item-stock-1';
-import {mountProductStock} from './product-stock-manager.js';
+import {mountProductStock} from './product-stock-manager.js?v=flavor-stock-1';
 import {salesSource,deliveryStatusText,posOrderUrl} from './pos.js?v=refund-cancel-20261120';
 
 const $ = (selector, scope = document) => scope.querySelector(selector);

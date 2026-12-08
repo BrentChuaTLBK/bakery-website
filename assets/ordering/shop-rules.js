@@ -62,13 +62,43 @@ export function deliveryZone(zones,locality,method){
 export function stockRemaining(product) {
   return product?.stock_remaining == null ? Infinity : Math.max(0, Number(product.stock_remaining));
 }
+export function flavorRemaining(product, groupId, choiceId) {
+  const choices = product?.flavor_stock?.[groupId];
+  return choices && Object.hasOwn(choices, choiceId) ? Math.max(0, Number(choices[choiceId])) : Infinity;
+}
+function flavorsAvailable(product, minimum) {
+  return (product.option_groups||[]).every(group => {
+    if (!product.flavor_stock?.[group.id]) return true;
+    const available = group.choices.filter(choice=>choice.active!==false).reduce(
+      (total,choice)=>total + Math.floor(flavorRemaining(product,group.id,choice.id)/minimum), 0,
+    );
+    return available >= group.required_count;
+  });
+}
+export function flavorStockIssue(product, items, selections) {
+  if (!product?.flavor_stock) return '';
+  const lines = items.filter(line=>line.product_id===product.id);
+  for (const group of product.option_groups||[]) {
+    for (const choice of group.choices) {
+      if (choice.active===false || (selections && !selections[group.id]?.[choice.id])) continue;
+      const remaining = flavorRemaining(product,group.id,choice.id);
+      if (!Number.isFinite(remaining)) continue;
+      const requested = lines.reduce((sum,line)=>sum + Number(line.quantity)*Number(line.selections?.[group.id]?.[choice.id]||0),0);
+      if (requested > remaining) {
+        return remaining ? `Only ${remaining} in stock for ${choice.label}. Adjust your quantity or choose another option.` :
+          `${choice.label} is out of stock. Choose another option.`;
+      }
+    }
+  }
+  return '';
+}
 export function sameDayBasketEligible(items,products,inventory,method='pickup',now=new Date()){
   const eligible=p=>p?.active&&allowsSameDay(p)&&!(method==='delivery'&&p.pickup_only===true);
   if(items.length)return items.every(line=>eligible(products.find(p=>p.id===line.product_id)));
   // With an empty basket, eligible products are unlimited unless a cap is saved.
   const today=dateInManila(now);
   return products.some(p=>{
-    if(!eligible(p)||stockRemaining(p)<Number(p.min_quantity||1))return false;
+    if(!eligible(p)||stockRemaining(p)<Number(p.min_quantity||1)||!flavorsAvailable(p,Number(p.min_quantity||1)))return false;
     const row=inventory.find(row=>row.product_id===p.id&&row.date===today);
     return row?.available!==false&&(row?.capacity==null||Number(row.remaining??(row.capacity-Number(row.reserved||0)))>=Number(p.min_quantity||1));
   });
@@ -78,6 +108,7 @@ export function availability(product,date,settings,inventory,now=new Date(),meth
   const stock=stockRemaining(product),minimum=Number(product.min_quantity||1);
   if(!product.active)return {available:false,reason:'Currently unavailable',earliest};
   if(stock<minimum)return {available:false,remaining:stock,reason:stock ? 'Not enough stock for the minimum order' : 'Out of stock',earliest};
+  if(!flavorsAvailable(product,minimum))return {available:false,remaining:0,reason:'Out of stock',earliest};
   if(method==='delivery'&&product.pickup_only===true)return {available:false,reason:'Pickup only. Choose pickup to order this product.',earliest};
   if(!date)return {available:true,remaining:stock,reason:allowsSameDay(product)?sameDayOpen(settings,now)?'Same-day orders available before the order cutoff':'Same-day cutoff passed; available from tomorrow':`${product.lead_days} full production day${product.lead_days===1?'':'s'} notice`,earliest};
   const dateIssue=customerDateIssue(date,settings,method,now,allowsSameDay(product));

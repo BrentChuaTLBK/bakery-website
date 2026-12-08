@@ -1,4 +1,4 @@
-import {addDays,customerBookingWindow,customerDateIssue,earliestLeadDate,allowsSameDay,selectionPrice,stockRemaining} from './shop-rules.js?v=per-item-stock-2';
+import {addDays,customerBookingWindow,customerDateIssue,earliestLeadDate,allowsSameDay,selectionPrice,stockRemaining,flavorStockIssue} from './shop-rules.js?v=flavor-stock-1';
 
 // Advice uses the same catalog snapshot as checkout. It never reserves stock.
 export function basketDateAdvice(items,products,inventory,settings,selected,method='pickup',now=new Date()) {
@@ -11,7 +11,7 @@ export function basketDateAdvice(items,products,inventory,settings,selected,meth
     quantities.set(p.id,(quantities.get(p.id)||0)+line.quantity);
   }
   const entries=[...quantities].map(([id,quantity])=>({product:byId.get(id),quantity,earliest:earliestLeadDate(byId.get(id),settings,now)}));
-  if(entries.some(e=>!e.earliest||e.quantity<(e.product.min_quantity||1)||e.quantity>stockRemaining(e.product)))return null;
+  if(entries.some(e=>!e.earliest||e.quantity<(e.product.min_quantity||1)||e.quantity>stockRemaining(e.product)||flavorStockIssue(e.product,items)))return null;
   const stock=new Map(inventory.map(i=>[`${i.product_id}:${i.date}`,i]));
   const eligible=entries.every(e=>allowsSameDay(e.product));
   const fits=(e,date)=>{const row=stock.get(`${e.product.id}:${date}`);return date>=e.earliest&&row?.available!==false&&(row?.capacity==null||Number(row.remaining??(row.capacity-(row.reserved||0)))>=e.quantity)};
