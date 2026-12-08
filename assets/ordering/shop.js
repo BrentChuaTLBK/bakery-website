@@ -25,6 +25,8 @@ const storageKey=demo?'tlb-demo-checkout-v1':'tlb-checkout-v1';
 let state={items:[],fulfillment_date:'',method:'pickup',buyer:{},recipient:{},address:{},instructions:'',promo_code:'',idempotency_key:crypto.randomUUID()};
 try{const saved=JSON.parse(localStorage.getItem(storageKey)||'null');if(saved&&Date.now()-saved.saved_at<86400000)state={...state,...saved}}catch{}
 let catalog={products:[],categories:[],settings:{},zones:[],inventory:[]},category='all',query='',session=null,quote=null,busy=false,customerCalendar=null;
+let stockRead=0, lastCatalogRead=0, refreshOpenProduct=null, foregroundRefresh=null;
+const lastProductReads=new Map();
 let stopPaymentCountdown=null, orderView=0;
 let promoRequest=0,promoPending=false,promoQuote=null,promoKey='',promoMessage='',promoTone='';
 const persist=()=>{try{localStorage.setItem(storageKey,JSON.stringify({...state,saved_at:Date.now()}))}catch{}};
@@ -137,15 +139,28 @@ function renderCart(){customerCalendar?.update({value:state.fulfillment_date,set
   $('#checkout-button').onclick=()=>{if(!state.fulfillment_date){$('#fulfillment-date').focus();toast('Choose a fulfillment date to continue.');return}openCheckout()};
   const mobile=$('#mobile-cart');mobile.hidden=!count;mobile.innerHTML=`<span>${count} ${count===1?'treat':'treats'} · View basket</span><span>${money(subtotal())}</span>`;mobile.onclick=()=>$('#cart').scrollIntoView({behavior:'smooth',block:'start'});
 }
+function copyProductStock(product,from) {
+  for (const key of ['stock_remaining','flavor_stock']) {
+    if (Object.hasOwn(from,key)) product[key]=from[key];
+    else delete product[key];
+  }
+}
 async function refreshProductStock(product) {
-  if (demo || !Object.hasOwn(product, 'stock_remaining')) return;
+  if (demo || !configured || !Object.hasOwn(product, 'stock_remaining')) return;
   const action = product.option_groups?.length && Object.hasOwn(product,'flavor_stock') ?
     'product_flavor_stock_available' : 'product_stock_available';
+  const read = ++stockRead;
   const stock = await api(action, {product_id: product.id});
-  Object.assign(product,stock);
-  const latest = catalog.products.find(p => p.id === product.id);
-  if (latest) Object.assign(latest,stock);
-  if ($('#product-grid')) renderProducts();
+  const latest = catalog.products.find(p => p.id === product.id) ?? product;
+  if (read > lastCatalogRead && read > (lastProductReads.get(product.id) ?? 0)) {
+    const changed = latest.stock_remaining !== stock.stock_remaining ||
+      (Object.hasOwn(stock,'flavor_stock') && JSON.stringify(latest.flavor_stock) !== JSON.stringify(stock.flavor_stock));
+    Object.assign(latest,stock);
+    lastProductReads.set(product.id,read);
+    if (changed && $('#product-grid')) renderProducts();
+  }
+  if (latest !== product) copyProductStock(product,latest);
+  refreshOpenProduct?.();
 }
 async function changeBasketQuantity(button) {
   const index = Number(button.dataset.qty), line = state.items[index], delta = Number(button.dataset.delta);
@@ -155,7 +170,7 @@ async function changeBasketQuantity(button) {
     button.disabled = true;
     try {
       await refreshProductStock(product);
-      if (!button.isConnected || state.items[index] !== line) return;
+      if (!$('#cart') || state.items[index] !== line) return;
       if (basketQuantity(product.id) >= stockRemaining(product)) {
         renderCart();
         throw new Error(`${product.name} · ${stockMessage(product)}`);
@@ -176,7 +191,39 @@ async function changeBasketQuantity(button) {
   persist();
   renderCart();
 }
-async function loadInventory(){try{const next=await api('catalog',{date:state.fulfillment_date});catalog={...catalog,...next};customerCalendar?.update({value:state.fulfillment_date,settings:catalog.settings,method:state.method,allowSameDay:sameDayEligible()});renderProducts();renderCart()}catch(e){toast(e.message,'danger')}}
+async function loadInventory({quiet=false}={}) {
+  const read = ++stockRead;
+  try {
+    const next = await api('catalog',{date:state.fulfillment_date});
+    if (read < lastCatalogRead || !$('#product-grid')) return;
+    // A newer product check can finish while this catalog request is in flight.
+    const current = new Map(catalog.products.map(product=>[product.id,product]));
+    for (const product of next.products ?? []) {
+      if ((lastProductReads.get(product.id) ?? 0)>read && current.has(product.id)) {
+        copyProductStock(product,current.get(product.id));
+      }
+    }
+    catalog = {...catalog,...next};
+    lastCatalogRead = read;
+    renderProducts();
+    renderCart();
+    refreshOpenProduct?.();
+  } catch (error) {
+    if (!quiet) toast(error.message,'danger');
+  }
+}
+function refreshVisibleShop() {
+  if (document.hidden) {
+    foregroundRefresh = null;
+    return;
+  }
+  if (demo || !configured || foregroundRefresh || !$('#product-grid')) return;
+  const request = loadInventory({quiet:true});
+  foregroundRefresh = request;
+  void request.finally(()=>{
+    if (foregroundRefresh===request) foregroundRefresh = null;
+  });
+}
 function productAvailabilityText(availability) {
   return !availability.available || state.fulfillment_date ?
     availability.reason : 'Choose your fulfillment date in the menu to check availability.';
@@ -356,6 +403,14 @@ function openProduct(id,editIndex=null,draft=null){
     }
   };
   if(!dialog.open)dialog.showModal();
+  refreshOpenProduct = ()=>{
+    if (!dialog.open || dialog.inert || !addButton.isConnected || !$('#product-grid')) return;
+    const latest = catalog.products.find(product=>product.id===id);
+    if (latest && latest!==p) copyProductStock(p,latest);
+    refresh();
+  };
+  // Open from the current menu right away and update availability as it arrives.
+  void refreshProductStock(p).catch(()=>{});
 }
 function inputField(label,name,value='',type='text',required=true,extra=''){return `<label class="field">${label}<input name="${name}" type="${type}" value="${esc(value||'')}" ${required?'required':''} ${extra}></label>`}
 function readCheckout(form){const f=new FormData(form);state.buyer={name:String(f.get('buyer_name')||''),email:String(f.get('buyer_email')||''),phone:String(f.get('buyer_phone')||''),social_platform:String(f.get('social_platform')||'').trim(),social_username:String(f.get('social_username')||'').trim()};if(f.has('recipient_name')){state.recipient={name:String(f.get('recipient_name')||''),phone:String(f.get('recipient_phone')||'')};state.address={locality:String(f.get('locality')||''),line1:String(f.get('line1')||''),line2:String(f.get('line2')||''),postal_code:String(f.get('postal_code')||'')};}state.instructions=String(f.get('instructions')||'');state.promo_code=String(f.get('promo_code')||'').trim().toUpperCase();persist()}
@@ -560,6 +615,9 @@ function takeVoucherLink(){
 }
 async function init(){showLoading(app,'shop');takeVoucherLink();try{await ready;if(auth){const {data}=await auth.getSession();session=data.session;auth.onAuthStateChange((event,next)=>{session=next;updatePromoUi();if(event==='SIGNED_OUT'&&location.hash.includes('order=')&&!new URLSearchParams(location.hash.slice(1)).get('token'))setTimeout(()=>renderOrder(),0)})}if(demo)catalog=demoCatalog();else if(configured)catalog=await api('catalog',{date:state.fulfillment_date||null});if(new URLSearchParams(location.hash.slice(1)).has('order'))await renderOrder();else renderShop()}catch(e){app.innerHTML=`<div class="panel empty-state"><h1>The menu is taking a little longer</h1><p>${esc(e.message)}</p><button class="button" id="retry-menu">Try again</button></div>`;$('#retry-menu').onclick=init}finally{finishLoading(app)}}
 window.addEventListener('hashchange',()=>{takeVoucherLink();if(location.hash.includes('order='))renderOrder();else renderShop()});
+window.addEventListener('focus',refreshVisibleShop);
+document.addEventListener('visibilitychange',refreshVisibleShop);
+window.addEventListener('pageshow',event=>{if(event.persisted)refreshVisibleShop();});
 for (const dialog of document.querySelectorAll('dialog')) {
   const isProduct = dialog.id === 'product-dialog';
   const dismiss = isProduct ? () => closeAfterTransition(dialog) : () => dialog.close();
