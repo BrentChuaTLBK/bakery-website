@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {readFile,readdir} from 'node:fs/promises';
 
 const names = ['Original','BBQ','Cheese','Sour Cream','Chili BBQ','White Cheddar','Sweet Corn'];
 const flavors = names.map(label=>({id:label.toLowerCase().replaceAll(' ','-'),label,active:true,surcharge_cents:0}));
@@ -34,6 +35,8 @@ export default async function ({db,check,state}) {
       await assert.rejects(api('get_product_stock',{include_flavors:true},user),{code:'42501'});
       await assert.rejects(api('save_product_flavor_stock',input,user),{code:'42501'});
     }
+    assert.equal(await h.scalar("select has_table_privilege('authenticated','tlb.product_flavor_stock','update')"),false);
+    assert.equal(await h.scalar("select has_function_privilege('anon','tlb.save_product_flavor_stock(jsonb)','execute')"),false);
     await assert.rejects(api('save_product_flavor_stock',{...input,choice_id:'unknown'},ids.staff),/no longer exists/);
     await assert.rejects(api('save_product_flavor_stock',{...input,remaining:2.5},ids.staff),/whole number/);
     await save(p,'bbq',4);
@@ -111,5 +114,33 @@ export default async function ({db,check,state}) {
     assert.equal((await order(saved.id)).history.filter(entry=>entry.action==='order_override_confirmed').length,1);
     await action('cancel_order',saved,{reason:'QA release approved shortage'});
     assert.equal((await row(p,'bbq')).remaining,0);
+  })();
+
+  await check('Duo packs reserve both selections per pack and leave the single-pouch stock independent',async()=>{
+    const duo=await fixture(2), single=await fixture(1);
+    await save(duo,'bbq',4);
+    await save(duo,'cheese',1);
+    await save(single,'bbq',2);
+    const mix=quantity=>checkout(duo,date,{items:[item(duo,quantity,{flavor:{bbq:1,cheese:1}})]});
+    await assert.rejects(api('create_order',mix(2)),error=>error.code==='TLB02'&&error.message.includes('Cheese'));
+    assert.deepEqual(await stock(duo),{bbq:4,cheese:1});
+    const saved=await api('create_order',mix(1));
+    assert.deepEqual(await stock(duo),{bbq:3,cheese:0});
+    assert.deepEqual(await stock(single),{bbq:2});
+    await action('cancel_order',saved,{reason:'QA release both flavors'});
+    await api('create_order',checkout(duo,next,{items:[line(duo,'bbq',2,2)]}));
+    assert.deepEqual(await stock(duo),{bbq:0,cheese:1});
+    assert.deepEqual(await stock(single),{bbq:2});
+  })();
+
+  await check('Replaying the flavor migration preserves historical orders and configured flavor balances',async()=>{
+    const snapshot=()=>h.scalar(`select jsonb_build_array(
+      (select jsonb_agg(to_jsonb(o) order by id) from tlb.orders o),
+      (select jsonb_agg(to_jsonb(f) order by product_id,group_id,choice_id) from tlb.product_flavor_stock f))`);
+    const dir=new URL('../../supabase/migrations/',import.meta.url);
+    const name=(await readdir(dir)).find(file=>file.endsWith('_per_flavor_stock.sql'));
+    const before=await snapshot();
+    await db.exec((await readFile(new URL(name,dir),'utf8')).replace(/\r\n/g,'\n'));
+    assert.deepEqual(await snapshot(),before);
   })();
 }

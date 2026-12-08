@@ -252,8 +252,10 @@ function openProduct(id,editIndex=null,draft=null){
     stockNote.textContent = stockHint;
     stockNote.hidden = !stockHint;
     let price=Number(p.price_cents);
+    let optionsComplete = true;
     for(const g of p.option_groups||[]){
       const total=Object.values(selected[g.id]).reduce((sum,count)=>sum+count,0);
+      optionsComplete &&= total === g.required_count;
       const remaining=Math.max(0,g.required_count-total);
       for(const c of g.choices)price+=c.surcharge_cents*Number(selected[g.id][c.id]||0);
       dialog.querySelector('[data-group-count="'+CSS.escape(g.id)+'"]').textContent=
@@ -278,8 +280,8 @@ function openProduct(id,editIndex=null,draft=null){
     }
     $('#detail-price').textContent=money(price);
     addButton.textContent = checkingStock ? 'Checking stock…' : soldOut ? 'Out of stock' :
-      (editing?'Save changes':'Add to basket')+(validQuantity?' · '+money(price*quantity):'');
-    addButton.disabled = checkingStock || (!currentAvailability.available && !editing) || !validQuantity;
+      (editing?'Save changes':'Add to basket')+(validQuantity && optionsComplete ? ' · '+money(price*quantity):'');
+    addButton.disabled = checkingStock || (!currentAvailability.available && !editing) || !validQuantity || !optionsComplete;
     const items=state.items.filter((_,i)=>i!==editIndex);
     const advice=validQuantity&&state.fulfillment_date===dateInManila()&&!allowsSameDay(p)?basketDateAdvice([...items,candidate],catalog.products,catalog.inventory,catalog.settings,state.fulfillment_date,p.pickup_only?'pickup':state.method):null;
     nextDate=advice?.earliest||'';dateAction.hidden=!nextDate;dateAction.textContent=nextDate?`${p.name} needs a later date. Use ${formatDate(nextDate)}${p.pickup_only&&state.method==='delivery'?' · Pickup':''}`:'';
