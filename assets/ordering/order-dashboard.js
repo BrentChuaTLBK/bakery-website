@@ -7,12 +7,13 @@ export function matchesOrderView(order,view,today){
  return true;
 }
 
-export function isOverdueOrder(order,today){
- return order.payment_status==='paid'&&isActiveFulfillment(order)&&order.fulfillment_date<today;
+// Upcoming includes overdue work, so every active fulfillment date qualifies.
+export function matchesUpcomingOrder(order){
+ return Boolean(order.fulfillment_date)&&isActiveFulfillment(order);
 }
 
-export function matchesUpcomingOrder(order,today){
- return isActiveFulfillment(order)&&(order.fulfillment_date>=today||isOverdueOrder(order,today));
+export function isOverdueOrder(order,today){
+ return matchesUpcomingOrder(order)&&order.fulfillment_date<today;
 }
 
 export function canEditDeliveryTracking(order) {
