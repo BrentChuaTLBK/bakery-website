@@ -4,6 +4,20 @@ Routes: `/academy/dashboard`, `/academy/admin`, `/academy/unsubscribe`.
 
 This is an additive portal inside the existing static website. It uses the existing Supabase Auth customer account, `tlb.staff` Admin identity, My Account page, recipe library and Resend email worker. Public Academy marketing albums remain in `tlb.academy_classes`; protected teaching curricula use `tlb.academy_curricula`. There are no new student profiles, credentials, child accounts or public navigation links.
 
+## Class bookings and payments
+
+Owners can open **Bookings & payments** in Academy admin to reserve group seats or share a registration link for a fixed number of students. Each student counts toward capacity immediately. The group can list additional guardians, whose contact details appear in the owner’s booking view. Payment requests and receipts go to the primary contact’s optional email address. The group uses one private payment link. The first verified down payment or full payment confirms the slots. A later balance payment sends its own receipt. The same link works for guests throughout the booking and after a batch transfer.
+
+Class analytics and centralized Accounting both recognize verified payments and refunds on the batch’s first class date. The booking also retains the actual receipt dates. Recording a refund documents money the owner has already returned. The optional Academy newsletter uses separate consent.
+
+Run `npm run test:academy:bookings` with the local test dependencies before release. Deploy the updated `email-worker` and the new `academy-payment-proof` function with the existing website origins and service credentials. Apply only these Academy migrations in order.
+
+1. `20261130073331_academy_class_bookings.sql`
+2. `20261130211724_academy_parent_registration_links.sql`
+3. `20261201043046_academy_group_guardians.sql`
+
+The first migration briefly locks the shared email queue. It preserves the installed rule for existing email types and uses `NOWAIT` so a busy queue stops the booking transaction immediately. Check the migration state before retrying. Constraint validation runs separately after the transaction commits. If only validation failed, retry that step alone. Verify all three migrations before publishing the site. The group registration and payment page is served at `/academy/payment/`.
+
 ## Access and content
 
 Every authenticated TLB account can view announcements, upcoming classes and approved Academy-wide gallery posts, regardless of enrollment in the originating class. Active enrollment unlocks only the assigned class, its modules/recipes, submission form and instructor conversations. Revocation blocks subsequent API and Storage access immediately. An already rendered page rechecks access on focus. Logging out and rejected access clear private dialogs and object URLs.
