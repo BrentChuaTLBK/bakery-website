@@ -162,12 +162,13 @@ export async function mountClassBookings(ui, {view, id, draw, refresh}) {
   function batchCard(b) {
     return `<article class="ab-panel"><h3><a href="#bookings/${esc(b.id)}">${esc(b.title)}</a></h3>
       <p>${esc(datesLabel(b.dates))}</p><p><strong>${b.reserved} / ${b.capacity}</strong> seats reserved · ${money(b.fee_cents)} per student</p>
-      ${link('Open roster','#bookings/'+b.id,true)}</article>`;
+      ${actions(link('Open roster','#bookings/'+b.id,true)+link('Expenses','#expenses/'+b.id,true))}</article>`;
   }
   async function roster(b) {
     const [families,invitations]=await Promise.all([api('roster',{batch_id:b.id}),api('registration_links',{batch_id:b.id})]);
     draw(back('All batches','#bookings')+heading(b.title,datesLabel(b.dates),actions(button('Send registration link','registration')+button('Reserve group seats','reserve',true)))+
       `<div class="ab-metrics">${metric('Reserved seats',b.reserved+' / '+b.capacity)}${metric('Fee per student',money(b.fee_cents))}${metric('Down payment per student',money(b.deposit_cents))}</div>
+      <div class="ab-cost-links">${link('Batch expenses','#expenses/'+b.id,true)}${link('Class analytics','#class-analytics/'+b.id,true)}</div>
       ${pendingRegistrations(invitations)}<h3>Group bookings</h3><div class="ab-list">${families.map(f=>`<article class="ab-panel"><div class="ab-row"><div>
         <h3><a href="#booking/${esc(f.id)}">${esc(f.parent_name)}</a></h3><p>${esc(f.reference)} · ${f.cancelled?'Cancelled':f.pending?'Proof under review':f.paid_cents>0?'Slots confirmed':'Reserved · Awaiting payment'}</p></div>
         ${link('Open booking','#booking/'+f.id,true)}</div>
@@ -265,9 +266,14 @@ export async function mountClassBookings(ui, {view, id, draw, refresh}) {
 
   if(view==='booking') return showBooking();
   const batches=await api('batches');
+  if(view==='expenses'){
+    const {mountBatchExpenses}=await import('./academy-batch-expenses.js?v=batch-profit-1');
+    if(ui.isCurrent())return mountBatchExpenses(ui,{id,batches,api,draw,save,openForm});
+    return;
+  }
   if(view==='class-analytics'){
-    const {mountClassAnalytics}=await import('./academy-class-analytics.js?v=class-analytics-1');
-    if(ui.isCurrent())mountClassAnalytics(ui,{draw,api,batches});
+    const {mountClassAnalytics}=await import('./academy-class-analytics.js?v=batch-profit-1');
+    if(ui.isCurrent())mountClassAnalytics(ui,{draw,api,batches,id});
     return;
   }
   if(id){const b=batches.find(batch=>batch.id===id);if(b)return roster(b);draw(empty('This class batch could not be found.'));return;}

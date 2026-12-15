@@ -1,4 +1,4 @@
-import {workspaceNavigation,closeMenus,bindWorkspace,classCard,welcomeHeading,bakingHighlight,academyHighlights,showRecipeLibrary,bindRecipeBookmark} from './academy-workspace.js?v=workspace-20261215-2';
+import {workspaceNavigation,closeMenus,bindWorkspace,classCard,welcomeHeading,bakingHighlight,academyHighlights,showRecipeLibrary,bindRecipeBookmark} from './academy-workspace.js?v=batch-profit-1';
 import {clearBakeProgress,bindBakeTimer} from './academy-workspace-bake.js?v=workspace-20261215-1';
 import {icon} from './academy-workspace-ui.js?v=workspace-20261215-1';
 import {recentRecipe,rememberRecipe,clearRecentRecipe} from './academy-recent-recipe.js?v=approved-20261002-1';
@@ -431,7 +431,7 @@ async function route(){
    await client.academyBookingApi('claim_newsletter').catch(()=>{});
   }
   dashboard=await api(!isAdmin&&overviewViews.includes(view)?'dashboard':'navigation');if(current!==generation)return;
-  if(isAdmin){const {mountAcademyAdmin}=await import('./academy-portal-admin.js?v=workspace-20261215-1');if(current!==generation)return;return await mountAcademyAdmin({isCurrent:()=>current===generation&&user?.id===actor.id,api,root,user,dashboard,shell,notice,heading,empty,field,area,select,check,options,link,button,esc,date,photo,hydrate,dialog,formSubmit,uploadPhotos,productImageAccept,showThread,announcementView,upcomingView,registerCleanup,registerBeforeLeave,inspectPhotos});}
+  if(isAdmin){const {mountAcademyAdmin}=await import('./academy-portal-admin.js?v=batch-profit-1');if(current!==generation)return;return await mountAcademyAdmin({isCurrent:()=>current===generation&&user?.id===actor.id,api,root,user,dashboard,shell,notice,heading,empty,field,area,select,check,options,link,button,esc,date,photo,hydrate,dialog,formSubmit,uploadPhotos,productImageAccept,showThread,announcementView,upcomingView,registerCleanup,registerBeforeLeave,inspectPhotos});}
   if(view==='recipes')return await showRecipeLibrary({root,dashboard,api,shell,userId:user.id,esc,photo,link,empty,hydrate,isCurrent:()=>current===generation});
   if(view==='class')return await showClass(id);if(view==='recipe')return await showRecipe(id,recipeId,mode==='bake');if(['share','ask','contact'].includes(view))return await showCompose(id,view,recipeId);if(view==='gallery')return await showGallery(id);if(view==='messages')return await showThreads();if(view==='thread')return await showThread(id);if(view==='preferences')return await preferences();
   if(view==='classes'){shell(`${heading('My classes','Your recipes, notes, and a little guidance along the way.')}${classSearchMarkup(dashboard.classes)}${classCards(dashboard.classes)}`,'classes');bindClassSearch(root);}

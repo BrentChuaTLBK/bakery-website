@@ -8,6 +8,7 @@ export const bookingMigrations = [
   '20261130073331_academy_class_bookings.sql',
   '20261130211724_academy_parent_registration_links.sql',
   '20261201043046_academy_group_guardians.sql',
+  '20261215053012_academy_batch_expenses.sql',
 ];
 
 export async function verifyShopUpgrade(db) {

@@ -5,7 +5,7 @@ const assets='/assets/ordering/academy-workspace/';
 const navIcons={
  dashboard:'House',overview:'LayoutDashboard',classes:'GraduationCap',recipes:'BookOpen',gallery:'Images',
  messages:'MessageCircle',preferences:'Settings',announcements:'Megaphone',upcoming:'CalendarDays',
- accounts:'UsersRound',instructors:'ChefHat',bookings:'CalendarDays','class-analytics':'ChartColumn',inbox:'Inbox',
+ accounts:'UsersRound',instructors:'ChefHat',bookings:'CalendarDays',expenses:'ReceiptText','class-analytics':'ChartColumn',inbox:'Inbox',
  submissions:'LockKeyhole',moderation:'Images',email:'Mail',newsletter:'Send',analytics:'ChartNoAxesCombined',
  backup:'CloudDownload',settings:'Settings'
 };
