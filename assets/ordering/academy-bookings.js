@@ -266,20 +266,8 @@ export async function mountClassBookings(ui, {view, id, draw, refresh}) {
   if(view==='booking') return showBooking();
   const batches=await api('batches');
   if(view==='class-analytics'){
-    const measures=[['booked_cents','Booked fees'],['deposits_cents','Down payments'],['balances_cents','Balance payments'],['full_cents','Paid up front'],
-      ['refunds_cents','Refunds'],['net_cents','Net collected'],['outstanding_cents','Still to collect']];
-    draw(heading('Class analytics','Payments are shown on the first class date of each batch.')+
-      `<form class="ap-form ab-panel ab-filter">${select('Class batch','batch',[['','All batches'],...batches.map(b=>[b.id,b.title+' · '+formatDate(b.first_day)])])}
-      ${field('From','start','','date')}${field('Through','end','','date')}<button type="submit" class="ap-button">Apply filters</button></form><div data-report></div>`);
-    const report=root.querySelector('[data-report]');
-    const display=rows=>{
-      const sum=key=>rows.reduce((n,r)=>n+Number(r[key]),0);
-      report.innerHTML=`<div class="ab-metrics">${metric('Seats reserved',sum('reserved')+' / '+sum('capacity'))}${measures.map(([key,label])=>metric(label,money(sum(key)))).join('')}</div>
-        <h3>By batch</h3><div class="ab-list">${rows.map(b=>`<article class="ab-panel"><h3><a href="#bookings/${b.id}">${esc(b.title)}</a></h3><p>${esc(datesLabel(b.dates))} · ${b.reserved} / ${b.capacity} seats</p>
-        <dl class="ab-amounts">${measures.map(([key,label])=>`<div><dt>${label}</dt><dd>${money(b[key])}</dd></div>`).join('')}</dl></article>`).join('')||empty('No batches in this timeframe.')}</div>`;
-    };
-    display(batches);
-    formSubmit(root.querySelector('.ab-filter'),async data=>display(await api('analytics',{batch_id:data.get('batch')||null,start:data.get('start')||null,end:data.get('end')||null})));
+    const {mountClassAnalytics}=await import('./academy-class-analytics.js?v=class-analytics-1');
+    if(ui.isCurrent())mountClassAnalytics(ui,{draw,api,batches});
     return;
   }
   if(id){const b=batches.find(batch=>batch.id===id);if(b)return roster(b);draw(empty('This class batch could not be found.'));return;}
