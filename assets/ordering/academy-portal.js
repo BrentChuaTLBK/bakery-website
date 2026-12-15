@@ -1,4 +1,4 @@
-import {workspaceNavigation,closeMenus,bindWorkspace,classCard,welcomeHeading,bakingHighlight,showRecipeLibrary,bindRecipeBookmark} from './academy-workspace.js?v=workspace-20261215-1';
+import {workspaceNavigation,closeMenus,bindWorkspace,classCard,welcomeHeading,bakingHighlight,academyHighlights,showRecipeLibrary,bindRecipeBookmark} from './academy-workspace.js?v=workspace-20261215-2';
 import {clearBakeProgress,bindBakeTimer} from './academy-workspace-bake.js?v=workspace-20261215-1';
 import {icon} from './academy-workspace-ui.js?v=workspace-20261215-1';
 import {recentRecipe,rememberRecipe,clearRecentRecipe} from './academy-recent-recipe.js?v=approved-20261002-1';
@@ -69,7 +69,6 @@ function focusPageStart(target){
 }
 function shell(content,active='dashboard',config={}){
  cleanupView();root.setAttribute('aria-busy','false');root.dataset.layout=config.focus||'';root.dataset.workspace=isAdmin?'admin':'student';
- if(active==='family'&&['schedule','payments'].includes(location.hash.split('/')[1]))active+='/'+location.hash.split('/')[1];
  root.dataset.section=active;
  const nav=navigation(active,config.navigation);closeMenus(root);
  if(!root.querySelector('#ap-page-content')){
@@ -152,7 +151,68 @@ function replyCards(classes){const unread=classes.filter(c=>c.unread&&c.reply_th
 function galleryCards(posts){return posts.length?`<div class="ap-grid gallery">${posts.map(p=>`<article class="ap-card"><button class="ap-gallery-open" data-post="${p.id}" aria-label="View ${esc(p.title)}">${photo(p.media[0]?.id,p.title)}${p.media.length>1?`<span class="ap-photo-count">${p.media.length} photos</span>`:''}</button><div class="ap-card-content"><p class="ap-category">${esc(p.category)}</p><h3>${esc(p.title)}</h3><p class="ap-small ap-muted">Made in: ${esc(p.class_name)}</p><p class="ap-small">Shared by ${esc(p.display_name)}</p></div></article>`).join('')}</div>`:empty('The gallery is warming up.','Approved student creations will appear here, from every Academy class.');}
 function bindGallery(){root.querySelectorAll('[data-post]').forEach(b=>b.onclick=()=>{history.pushState({academyGalleryParent:location.hash||'#dashboard'},'','#gallery/'+b.dataset.post);route();});}
 function upcomingCards(rows){return rows.length?'<div class="ap-grid two">'+rows.map(c=>upcomingView.card(c)).join('')+'</div>':empty('More time in the kitchen, coming soon.','New workshops will be announced here.');}
-function announcements(rows){return rows.length?`<div class="ap-grid two">${[...rows].sort((a,b)=>Number(Boolean(b.important))-Number(Boolean(a.important))||Number(a.read)-Number(b.read)||new Date(b.publish_at)-new Date(a.publish_at)).map(a=>announcementView.card(a)).join('')}</div>`:empty('You’re all caught up.','Academy news and updates will appear here.');}
+function announcements(rows){return rows.length?`<div class="ap-grid two">${rows.map(a=>announcementView.card(a)).join('')}</div>`:empty('You’re all caught up.','Academy news and updates will appear here.');}
+
+// The dashboard API enforces publication time and audience. Keep undated
+// listings (including free-text schedules) behind the next dated classes.
+function publications(data){
+ const now=Date.now();
+ const starts=row=>row.starts_at?Date.parse(row.starts_at):Infinity;
+ return {
+  upcoming:data.upcoming.filter(row=>starts(row)>=now).sort((a,b)=>starts(a)-starts(b)),
+  announcements:[...data.announcements].sort((a,b)=>Number(!!b.important)-Number(!!a.important)||Number(!!a.read)-Number(!!b.read)||Date.parse(b.publish_at)-Date.parse(a.publish_at))
+ };
+}
+function publicationList(kind,preview){
+ const rows=dashboard[kind],isUpcoming=kind==='upcoming';
+ const cards=isUpcoming?upcomingCards:announcements;
+ if(!preview)return cards(rows);
+ if(!rows.length)return '';
+ const title=isUpcoming?'Upcoming classes':'Announcements';
+ const more=`<a class="ap-button secondary" href="#${kind}" aria-label="See all ${title.toLowerCase()}">See all</a>`;
+ return `<section class="ap-section ap-${kind}-preview">${heading(title,'',more)}${cards(rows.slice(0,dashboard.classes.length?2:1))}</section>`;
+}
+function publicationRegion(kind,preview=false){
+ return `<div data-publications="${kind}">${publicationList(kind,preview)}</div>`;
+}
+function watchPublications(){
+ const side=root.querySelector('.aw-side');
+ const lists=[...root.querySelectorAll('[data-publications]')];
+ let fetching=false;
+ async function refresh(){
+  if(fetching||document.hidden||document.querySelector('.ap-dialog[open]'))return;
+  fetching=true;
+  try{
+   const fresh=publications(await api('dashboard'));
+   if(document.querySelector('.ap-dialog[open]'))return;
+   let changed=false;
+   for(const list of lists){
+    const kind=list.dataset.publications;
+    if(JSON.stringify(fresh[kind])===JSON.stringify(dashboard[kind]))continue;
+    dashboard[kind]=fresh[kind];
+    list.innerHTML=publicationList(kind,!!side);
+    if(kind==='announcements')bindAnnouncements();
+    hydrate(list);
+    changed=true;
+   }
+   if(side&&changed){
+    const focused=[...side.children].indexOf(document.activeElement);
+    side.innerHTML=academyHighlights(dashboard,esc);
+    side.children[focused]?.focus({preventScroll:true});
+   }
+  }catch{
+   // A failed background read should leave the last successful view usable.
+  }finally{fetching=false;}
+ }
+ const interval=setInterval(refresh,60000);
+ window.addEventListener('focus',refresh);
+ document.addEventListener('visibilitychange',refresh);
+ registerCleanup(()=>{
+  clearInterval(interval);
+  window.removeEventListener('focus',refresh);
+  document.removeEventListener('visibilitychange',refresh);
+ });
+}
 function bindAnnouncements(){root.querySelectorAll('[data-announcement]').forEach(b=>b.onclick=async()=>{try{const a=await api('announcement',{id:b.dataset.announcement});const card=b.closest('article');card.classList.remove('is-unread');card.classList.add('is-read');card.querySelector('.ap-read-state').textContent='Read';const current=dashboard.announcements?.find(x=>x.id===a.id);if(current)current.read=true;dialog(a.title,announcementView.body(a));}catch(e){notice(academyErrorMessage(e),true);}});}
 
 async function showGallery(postId){
@@ -337,14 +397,15 @@ function gate(){
 }
 function renderOverview(continued){
  const classes=dashboard.classes;
- const focus=bakingHighlight({dashboard,...continued,userId:user.id,esc,photo,replies:replyCards(classes)});
- const news=`<section class="ap-section">${heading('Academy updates','',link('See all updates','#announcements',true))}${announcements(dashboard.announcements.slice(0,2))}</section>`;
+ const focus=bakingHighlight({dashboard,...continued,userId:user.id,esc,photo});
+ const news=publicationRegion('announcements',true);
  const creations=`<section class="ap-section ap-gallery-preview">${heading('From the gallery','',link('Explore gallery','#gallery',true))}${galleryCards(dashboard.gallery.slice(0,3))}</section>`;
- const upcoming=`<section class="ap-section ap-upcoming-preview">${heading('Upcoming workshops','',link('View upcoming classes','#upcoming',true))}${upcomingCards(dashboard.upcoming.slice(0,classes.length?2:1))}</section>`;
+ const upcoming=publicationRegion('upcoming',true);
  const mine=classes.length?heading('My classes','',link('View all','#classes',true))+classCards(classes.slice(0,4),true)+(classes.length>4?'<p class="ap-small ap-muted">Showing 4 of '+classes.length+' classes</p>':''):
-  '<div class="ap-context-strip"><strong>No classes assigned yet</strong><p>Your class materials will appear here when assigned.</p></div><div class="ap-actions">'+link('Explore student creations','#gallery',true)+link('Read Academy updates','#announcements',true)+'</div>';
- shell(welcomeHeading(dashboard,esc)+focus+'<section class="ap-section ap-dashboard-classes">'+mine+'</section>'+(classes.length?creations+news+upcoming:'<div class="ap-new-student-discovery">'+upcoming+creations+'</div>'+news));
- bindGallery();bindAnnouncements();
+  '<div class="ap-context-strip"><strong>No classes assigned yet</strong><p>Your class materials will appear here when assigned.</p></div>';
+ const discovery=`<div class="aw-discovery${classes.length?'':' ap-new-student-discovery'}">${upcoming}${news}${classes.length?'':creations}</div>`;
+ shell(welcomeHeading(dashboard,esc,replyCards(classes))+focus+'<section class="ap-section ap-dashboard-classes">'+mine+'</section>'+discovery+(classes.length?creations:''));
+ bindGallery();bindAnnouncements();watchPublications();
 }
 function routeError(error){
  if(error.code==='ACADEMY_STALE')return;
@@ -352,6 +413,7 @@ function routeError(error){
  root.querySelector('[data-action=retry]').onclick=route;
 }
 async function route(){
+ if(!isAdmin&&/^#family(?:\/|$)/.test(location.hash))history.replaceState(history.state,'','#dashboard');
  const requested=location.hash,attempt=++routeAttempt;
  if(displayedHash!==null&&requested!==displayedHash){for(const entry of [...beforeLeave]){if(!await entry.check()){if(attempt===routeAttempt){history.replaceState(history.state,'',location.pathname+location.search+displayedHash);focusNextRoute=false;}return;}if(attempt!==routeAttempt)return;}}
  displayedHash=requested;
@@ -362,7 +424,7 @@ async function route(){
  try{
   await ready;const {data}=await auth.getSession();if(current!==generation)return;
   const actor=data.session?.user;if(user?.id!==actor?.id){clearRecentRecipe(user?.id);clearConversationMemory(user?.id);clearBakeProgress();galleryMemory=null;studentDrafts.clear();}user=actor;if(!user)return gate();
-  const overviewViews=['dashboard','classes','announcements','upcoming','preferences','family'];
+  const overviewViews=['dashboard','classes','announcements','upcoming','preferences'];
   if(!isAdmin && view==='preferences'){
    const client=await import('./academy-booking-client.js?v=group-guardians-1');
    if(current!==generation)return;
@@ -370,18 +432,18 @@ async function route(){
   }
   dashboard=await api(!isAdmin&&overviewViews.includes(view)?'dashboard':'navigation');if(current!==generation)return;
   if(isAdmin){const {mountAcademyAdmin}=await import('./academy-portal-admin.js?v=workspace-20261215-1');if(current!==generation)return;return await mountAcademyAdmin({isCurrent:()=>current===generation&&user?.id===actor.id,api,root,user,dashboard,shell,notice,heading,empty,field,area,select,check,options,link,button,esc,date,photo,hydrate,dialog,formSubmit,uploadPhotos,productImageAccept,showThread,announcementView,upcomingView,registerCleanup,registerBeforeLeave,inspectPhotos});}
-  if(view==='family'){
-   const {showFamily}=await import('./academy-workspace-family.js?v=workspace-20261215-1');
-   if(current!==generation)return;
-   return await showFamily({root,user,dashboard,api,shell,notice,heading,empty,link,button,esc,date,photo,hydrate,dialog,registerCleanup,isCurrent:()=>current===generation,section:id,upcomingCards});
-  }
   if(view==='recipes')return await showRecipeLibrary({root,dashboard,api,shell,userId:user.id,esc,photo,link,empty,hydrate,isCurrent:()=>current===generation});
   if(view==='class')return await showClass(id);if(view==='recipe')return await showRecipe(id,recipeId,mode==='bake');if(['share','ask','contact'].includes(view))return await showCompose(id,view,recipeId);if(view==='gallery')return await showGallery(id);if(view==='messages')return await showThreads();if(view==='thread')return await showThread(id);if(view==='preferences')return await preferences();
   if(view==='classes'){shell(`${heading('My classes','Your recipes, notes, and a little guidance along the way.')}${classSearchMarkup(dashboard.classes)}${classCards(dashboard.classes)}`,'classes');bindClassSearch(root);}
-  else if(view==='upcoming')shell(`${heading('Coming up in the Academy')}${upcomingCards(dashboard.upcoming)}`,'upcoming');
-  else if(view==='announcements'){shell(`${heading('Academy announcements')}${announcements(dashboard.announcements)}`,'announcements');bindAnnouncements();}
   else{
    if(!dashboard.announcements)dashboard=await api('dashboard');
+   Object.assign(dashboard,publications(dashboard));
+   if(view==='upcoming'||view==='announcements'){
+    shell(heading(view==='upcoming'?'Coming up in the Academy':'Academy announcements')+publicationRegion(view),view);
+    if(view==='announcements')bindAnnouncements();
+    watchPublications();
+    return;
+   }
    const continueRecipe=await continueRecipeMarkup();if(current!==generation)return;
    renderOverview(continueRecipe);
   }

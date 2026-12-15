@@ -31,15 +31,48 @@ try {
   }
  };
  const full='#recipe/'+cookie.id+'/'+recipe.id;
+ const visitor=await app.pageFor(h.ids.unverified,390);
+ await visitor.page.clock.install();
+ await route(visitor.page,'dashboard#family/schedule','.aw-side');
+ assert.equal(new URL(visitor.page.url()).hash,'#dashboard');
+ assert.equal(await visitor.page.locator('a[href^="#family"],.awf').count(),0);
+ assert.match(await visitor.page.locator('.aw-next').innerText(),/No dates posted yet/);
+ assert.equal(await visitor.page.locator('.ap-announcement,.ap-upcoming-card').count(),0);
+ await owner('save_upcoming',{title:'Past class',starts_at:'2020-01-01T00:00:00Z',status:'published'});
+ await owner('save_upcoming',{title:'Draft class',status:'draft'});
+ await owner('save_upcoming',{title:'Bread making',schedule:'Saturdays at 9 AM',status:'published'});
+ await owner('save_announcement',{title:'Scheduled announcement',status:'published',publish_at:'2099-12-31T00:00:00Z'});
+ await owner('save_announcement',{title:'Bring your apron',content:'Wear an apron in class.',summary:'We have spare aprons if you need one.',status:'published'});
+ await visitor.page.clock.fastForward(61000);
+ await visitor.page.locator('.aw-next').getByText('Bread making').waitFor();
+ assert.ok(await visitor.page.locator('.aw-news').getByText('Bring your apron').isVisible());
+ assert.equal(await visitor.page.locator('.ap-announcement').count(),1);
+ assert.equal(await visitor.page.locator('.ap-upcoming-card').count(),1);
+ assert.doesNotMatch(await visitor.page.locator('body').innerText(),/Past class|Draft class|Scheduled announcement|For grown-ups/);
+ await visitor.page.locator('[data-announcement]').click();
+ await visitor.page.locator('dialog').getByText('Wear an apron in class.').waitFor();
+ await visitor.page.keyboard.press('Escape');
+ const starts=new Date(Date.now()+7*86400000);
+ await owner('save_upcoming',{title:'Cupcake decorating',schedule:'9 AM – 12 PM',starts_at:starts.toISOString(),status:'published'});
+ await visitor.page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await visitor.page.locator('.aw-next').getByText('Cupcake decorating').waitFor();
+ await visitor.page.locator('.aw-next').click();
+ await visitor.page.locator('[data-section=upcoming] .ap-upcoming-card').first().waitFor();
+ assert.deepEqual(await visitor.page.locator('.ap-upcoming-card h3').allTextContents(),['Cupcake decorating','Bread making']);
+ await visitor.context.close();
  await route(page,'dashboard'+full+'/bake','.awb-guide');
  await page.getByRole('link',{name:'Home',exact:true}).click();
  await page.locator('.aw-focus').waitFor();
  await check(page,'home');
- await page.getByRole('link',{name:'For grown-ups',exact:true}).first().click();
- await page.locator('.awf').waitFor();
- await check(page,'family');
- await route(page,'dashboard#family/payments','.awf');
- await check(page,'payments',[320,390,1440]);
+ assert.equal(await page.locator('a[href^="#family"],.awf').count(),0);
+ assert.ok(await page.locator('.aw-next').getByText('Cupcake decorating').isVisible());
+ assert.ok(await page.locator('.aw-news').getByText('Bring your apron').isVisible());
+ await page.locator('.aw-news').click();
+ await page.locator('[data-section=announcements] .ap-announcement.is-unread').waitFor();
+ for(const path of ['family','family/payments']){
+  await route(page,'dashboard#'+path,'.aw-side');
+  assert.equal(new URL(page.url()).hash,'#dashboard');
+ }
  await route(page,'dashboard#recipes','.aw-results article');
  await page.locator('[data-aw-save]').first().click();
  await page.locator('[data-filter=saved]').click();
@@ -76,5 +109,5 @@ try {
  await guest.context.close();
  assert.deepEqual(issues,[]);
  assert.deepEqual(app.errors,[]);
- console.log('PASS Academy production routes, responsive layouts, bookmarks, shared family navigation, guardian review and staff roles');
+ console.log('PASS Academy home, automatically refreshed classes and announcements, old bookmarks, responsive layouts, photo review and staff roles');
 } finally {await app.close()}

@@ -4,20 +4,18 @@ import {bakeStepCount,bakeProgress} from './academy-workspace-bake.js?v=workspac
 const assets='/assets/ordering/academy-workspace/';
 const navIcons={
  dashboard:'House',overview:'LayoutDashboard',classes:'GraduationCap',recipes:'BookOpen',gallery:'Images',
- messages:'MessageCircle',family:'UsersRound',preferences:'Settings',announcements:'Megaphone',upcoming:'CalendarDays',
+ messages:'MessageCircle',preferences:'Settings',announcements:'Megaphone',upcoming:'CalendarDays',
  accounts:'UsersRound',instructors:'ChefHat',bookings:'CalendarDays','class-analytics':'ChartColumn',inbox:'Inbox',
  submissions:'LockKeyhole',moderation:'Images',email:'Mail',newsletter:'Send',analytics:'ChartNoAxesCombined',
- backup:'CloudDownload',settings:'Settings','family/schedule':'CalendarDays','family/payments':'Wallet'
+ backup:'CloudDownload',settings:'Settings'
 };
 
 export function workspaceNavigation({user,dashboard,active,config,esc}){
- const staff=!!config, enrolled=!!dashboard?.classes?.length, family=active.startsWith('family');
+ const staff=!!config, enrolled=!!dashboard?.classes?.length;
  const student=[['dashboard','Home'],['classes','My classes'],['recipes','Recipes'],['gallery','Gallery'],['messages','Messages']];
- const common=[['announcements','Announcements'],['upcoming','Upcoming classes'],['preferences','Email preferences']];
- const guest=[['dashboard','Home'],['gallery','Student gallery'],['upcoming','Upcoming classes'],['announcements','Announcements']];
- const familyLinks=[['family','Overview'],['family/schedule','Schedule'],['family/payments','Payments'],...(enrolled?[['messages','Messages']]:[]),['preferences','Settings']];
- const items=family?familyLinks:enrolled?student:guest;
- const extra=family?[['dashboard','Back to baking'],...common.slice(0,2)]:[...enrolled?common:[common[2]],['family','For grown-ups']];
+ const updates=[['upcoming','Upcoming classes'],['announcements','Announcements']];
+ const items=enrolled?student:[['dashboard','Home'],['gallery','Student gallery'],...updates];
+ const extra=[...(enrolled?updates:[]),['preferences','Email preferences']];
  const groups=staff?config.groups:[['',items]];
  const all=groups.flatMap(([,links])=>links);
  const primary=staff?config.primary:items.map(([id])=>id);
@@ -94,13 +92,23 @@ export function classCard(c,{esc,photo,compact=false}){
  </article>`;
 }
 
-export function welcomeHeading(dashboard,esc){
+export function welcomeHeading(dashboard,esc,replies){
  const name=String(dashboard.name||'').trim();
  const personal=name&&!/^(tlb(?: member| account| m\.)?|customer|student|account)$/i.test(name);
  const text=personal?'Hi, '+name.split(/\s+/)[0]+'!':'Welcome to your Academy.';
- return `<header class="ap-welcome aw-hi"><div><h1>${esc(text)} <span aria-hidden="true">${icon('Sparkles',32)}</span></h1><p>What shall we bake today?</p></div><a class="aw-grown" href="#family">${icon('UsersRound',18)}For grown-ups${icon('ChevronRight',15)}</a></header>`;
+ const instructor=dashboard.classes.length?`<a class="aw-ask" href="#messages">${icon('MessageCircle',18)}Ask your instructor</a>`:'';
+ return `<header class="ap-welcome aw-hi"><div><h1>${esc(text)} <span aria-hidden="true">${icon('Sparkles',32)}</span></h1><p>What shall we bake today?</p></div>${replies||instructor}</header>`;
 }
-export function bakingHighlight({dashboard,recipe,recent,userId,esc,photo,replies}){
+
+export function academyHighlights({upcoming,announcements},esc){
+ const next=upcoming[0],news=announcements[0];
+ const parts=next?.starts_at?new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',timeZone:'Asia/Manila'}).formatToParts(new Date(next.starts_at)):[];
+ const datePart=key=>esc(parts.find(v=>v.type===key)?.value);
+ const calendar=parts.length?`<span class="aw-date"><small>${datePart('month')}</small>${datePart('day')}</span>`:`<span class="aw-symbol">${icon('CalendarDays',26)}</span>`;
+ return `<a class="aw-next" href="#upcoming">${calendar}<span><small>Upcoming classes</small><b>${esc(next?.title||'No dates posted yet')}</b>${next?.schedule?'<span>'+esc(next.schedule)+'</span>':''}</span>${icon('ChevronRight',18)}</a>
+  <a class="aw-news" href="#announcements"><span class="aw-symbol">${icon('Megaphone',25)}</span><span><small>Announcements${news?.important?' · Important':''}</small><b>${esc(news?.title||'You’re all caught up')}</b>${news?.summary?'<span>'+esc(news.summary)+'</span>':''}</span>${icon('ChevronRight',18)}</a>`;
+}
+export function bakingHighlight({dashboard,recipe,recent,userId,esc,photo}){
  const rows=dashboard.classes;
  const c=rows.find(row=>row.id===recent?.classId)||rows.find(row=>row.recipe_shortcut)||rows[0];
  const target=recipe||c?.recipe_shortcut;
@@ -115,19 +123,13 @@ export function bakingHighlight({dashboard,recipe,recent,userId,esc,photo,replie
  const image=recipe?.media?.[0]?.id;
  const key=pastry(title);
  const picture=image?photo(image,title,'ap-photo aw-feature-photo'):key&&key!=='cookie'?`<img class="aw-feature-photo" alt="" src="${assets}${key}.webp">`:`<div class="aw-cloth"></div><img class="aw-stack" src="${assets}stack.webp" alt="" fetchpriority="high">${icon('Sparkles',32)}`;
- const upcoming=dashboard.upcoming?.find(x=>x.starts_at&&Date.parse(x.starts_at)>=Date.now());
- const next=upcoming?new Intl.DateTimeFormat('en-PH',{month:'short',day:'numeric',timeZone:'Asia/Manila'}).formatToParts(new Date(upcoming.starts_at)):[];
- const datePart=key=>esc(next.find(v=>v.type===key)?.value);
- const schedule=upcoming?`<a class="aw-next" href="#upcoming"><span class="aw-date"><small>${datePart('month')}</small>${datePart('day')}</span><span><small>Upcoming workshop</small><b>${esc(upcoming.title)}</b></span>${icon('ArrowUpRight')}</a>`:
-  `<a class="aw-next" href="#family/schedule">${icon('CalendarDays',28)}<span><small>For grown-ups</small><b>Family schedule</b></span>${icon('ArrowUpRight')}</a>`;
- const inbox=replies||`<a class="aw-teacher" href="${c?'#messages':'#announcements'}"><span class="aw-avatar">${art('chef')}</span><span><b>${c?'Ask your instructor':'Academy updates'}</b><span>${c?'Get help with a class or recipe.':'See what’s new in the kitchen.'}</span></span>${icon('ChevronRight',18)}</a>`;
  return `<section class="aw-focus ${recipe?'ap-continue-recipe':''}" aria-label="${recipe?'Continue your last recipe':'Start baking'}">
    <article class="aw-bake"><div class="aw-food">${picture}</div><div class="aw-copy">
     <p class="aw-kicker">${icon('ChefHat',18)}${progress?.completed?'Fresh from the oven':recipe?'In the kitchen':'Ready to bake'}</p>
     <h2>${esc(title)}</h2>
     ${guided?`<div class="aw-progress" style="--aw-unit:${100/Math.min(count,20)}%" aria-hidden="true"><i style="width:${Math.min(100,100*step/count)}%"></i></div><p>${progress?.completed?'All done!':'Step '+step+' of '+count}</p>`:`<p>${esc(target?c.name:c?.instructor||'Explore the Academy')}</p>`}
     <a class="ap-button" href="${href}">${action}${icon('ArrowRight',18)}</a></div></article>
-   <div class="aw-side">${schedule}${inbox}</div>
+   <div class="aw-side" aria-live="polite">${academyHighlights(dashboard,esc)}</div>
  </section>`;
 }
 
