@@ -18,7 +18,19 @@ const breakdownList = rows => `<dl>${breakdown.map(([key,label])=>`<div><dt>${la
 const batchURL = row => '#bookings/'+encodeURIComponent(row.id);
 const status = (value,tone='') => `<span class="ca-badge ${tone}">${value}</span>`;
 
-function summary(rows) {
+function profitSummary(rows,batchId) {
+  const ready=rows.every(r=>r.expense_cents!=null&&r.profit_cents!=null);
+  const costs=total(rows,'expense_cents'),profit=total(rows,'profit_cents');
+  const href=batchId?'#expenses/'+encodeURIComponent(batchId):'#expenses';
+  return `<section class="ca-card ca-profit ${profit<0?'ca-loss':''}">
+    <div><h3>Net profit</h3><strong>${ready?money(profit):'—'}</strong>
+      <p>${ready?'Net collected minus recorded expenses.':'Expense totals are unavailable.'}</p></div>
+    <div><h3>Expenses</h3><strong>${ready?money(costs):'—'}</strong></div>
+    <a href="${href}">Manage expenses ${icon('right')}</a>
+  </section>`;
+}
+
+function summary(rows,filters) {
   const booked=total(rows,'booked_cents'), collected=total(rows,'net_cents'), outstanding=total(rows,'outstanding_cents');
   const reserved=total(rows,'reserved'), capacity=total(rows,'capacity');
   const due=rows.filter(row=>row.outstanding_cents>0).length;
@@ -30,7 +42,7 @@ function summary(rows) {
     ${metric('wallet','Net collected',money(collected),'Booked fees · '+money(booked),booked>0?status(percent(collected,booked),'green'):'')}
     ${metric('receipt','Still to collect',money(outstanding),rows.length?(due?due+' '+(due===1?'batch':'batches')+' with a balance':'No open balances'):'Outstanding balances',outstanding>0&&booked>0?status(percent(outstanding,booked),'rose'):'')}
     ${metric('seats','Seats reserved',reserved+` <small>/ ${capacity}</small>`,extra?extra+' over capacity · '+available+' available':available+' '+(available===1?'seat':'seats')+' available',capacity?status(percent(reserved,capacity),extra?'rose':''):'')}
-  </div><section class="ca-card ca-breakdown"><h3><span>${icon('chart')}</span>Payment breakdown</h3>${breakdownList(rows)}</section>`;
+  </div>${profitSummary(rows,filters.batch_id)}<section class="ca-card ca-breakdown"><h3><span>${icon('chart')}</span>Payment breakdown</h3>${breakdownList(rows)}</section>`;
 }
 
 function balances(rows, esc) {
@@ -57,6 +69,11 @@ function batchesList(rows,esc) {
       <div><span class="ca-label">Seats reserved</span>${amount(r,'reserved')} / ${amount(r,'capacity')}
       <span class="ca-track"><i style="width:${Math.max(0,Math.min(100,100*r.reserved/(r.capacity||1)))}%"></i></span></div>
       ${[['booked_cents','Booked fees'],['net_cents','Net collected'],['outstanding_cents','Still to collect']].map(([k,label])=>`<div><span class="ca-label">${label}</span>${money(r[k])}</div>`).join('')}</div>
+      <div class="ca-costs">
+        <a href="#expenses/${encodeURIComponent(r.id)}" aria-label="Manage expenses for ${esc(r.title)}">Expenses ${icon('right')}</a>
+        <b>${r.expense_cents==null?'—':money(r.expense_cents)}</b>
+        <span>Net profit</span><b class="${r.profit_cents<0?'ca-negative':'ca-positive'}">${r.profit_cents==null?'—':money(r.profit_cents)}</b>
+      </div>
       <details><summary>Dates and payments</summary>
         <p>${esc(r.dates.map(formatDate).join(' · '))}</p>${breakdownList([r])}</details></article>`).join('')}
   </section>`;
@@ -151,14 +168,14 @@ function bindTrend(root,rows) {
   return ()=>render(series);
 }
 
-export function mountClassAnalytics(ui,{draw,api,batches}) {
+export function mountClassAnalytics(ui,{draw,api,batches,id}) {
   const {esc,root,formSubmit}=ui;
   draw(`<div class="ca-dashboard">
     <div class="ca-mast"><a href="#bookings">${icon('left')}Bookings &amp; payments</a><div>
       <span data-updated></span><button type="button" data-reload>${icon('refresh')}Refresh</button>
       <a href="/account.html">My account ↗</a></div></div>
     <div class="ca-body">
-      <header class="ca-intro"><div><h1>Class analytics</h1><p>Payments count on the first day of each batch.</p></div>
+      <header class="ca-intro"><div><h1>Class analytics</h1><p>Payments and expenses count on the first day of each batch.</p></div>
         <form class="ca-filters">
           <label>Class batch<select aria-label="Class batch" name="batch"><option value="">All batches</option>
             ${batches.map(b=>`<option value="${esc(b.id)}">${esc(b.title)} · ${formatDate(b.first_day)}</option>`).join('')}</select></label>
@@ -182,7 +199,7 @@ export function mountClassAnalytics(ui,{draw,api,batches}) {
       ${filtered?'':`<a href="#bookings">Go to bookings ${icon('right')}</a>`}</section>`;
     dashboard.querySelector('[data-updated]').textContent='Updated '+time.format(new Date())+' PHT';
     report.innerHTML=`${filtered?`<div class="ca-context"><span>${esc(context.join(' · '))}</span><button type="button" data-clear>Clear filters</button></div>`:''}
-      ${summary(rows)}
+      ${summary(rows,filters)}
       ${rows.length?`<div class="ca-charts">${trendHeader()}${balances(rows,esc)}</div>${batchesList(rows,esc)}`:empty}`;
     resizeChart=rows.length?bindTrend(report.querySelector('.ca-trend'),rows):null;
     const clear=report.querySelector('[data-clear]');
@@ -224,5 +241,8 @@ export function mountClassAnalytics(ui,{draw,api,batches}) {
   });
   observer.observe(dashboard);
   ui.registerCleanup(()=>observer.disconnect());
-  display(batches);
+  if(id&&batches.some(b=>b.id===id)){
+    batch.value=id;
+    display(batches.filter(b=>b.id===id),{batch_id:id});
+  }else display(batches);
 }

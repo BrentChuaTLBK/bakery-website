@@ -20,7 +20,7 @@ export async function mountAcademyAdmin(ui){
  const navigation=boot.owner?{
   primary:['overview','bookings','inbox'],
   groups:[
-   ['Workspace',[['overview','Overview'],['bookings','Bookings & payments'],['inbox','Inbox'],['moderation','Gallery review']]],
+   ['Workspace',[['overview','Overview'],['bookings','Bookings & payments'],['expenses','Batch expenses'],['inbox','Inbox'],['moderation','Gallery review']]],
    ['Teaching',[['classes','Classes'],['recipes','Student recipes'],['accounts','Accounts / Students'],['instructors','Instructors'],['submissions','Student work'],['gallery','Student gallery']]],
    ['Communications',[['announcements','Announcements'],['upcoming','Upcoming classes'],['email','Class email'],['newsletter','Newsletter']]],
    ['Manage',[['class-analytics','Class analytics'],['analytics','Academy analytics'],['settings','Academy appearance'],['backup','Backup']]],
@@ -59,8 +59,8 @@ export async function mountAcademyAdmin(ui){
  }
  const photoInput=()=>`<label>Photo (optional)<input name="photo" type="file" accept="${productImageAccept}"></label>`;
  if(view==='thread')return ui.showThread(id,navigation);
- if(boot.owner&&['bookings','booking','class-analytics'].includes(view)){
-  const {mountClassBookings}=await import('./academy-bookings.js?v=class-analytics-1');
+ if(boot.owner&&['bookings','booking','expenses','class-analytics'].includes(view)){
+  const {mountClassBookings}=await import('./academy-bookings.js?v=batch-profit-1');
   if(ui.isCurrent())return mountClassBookings(ui,{view,id,draw,refresh});
   return;
  }
@@ -89,7 +89,16 @@ export async function mountAcademyAdmin(ui){
  if(id!=='new'){root.querySelector('.ap-admin-content').insertAdjacentHTML('beforeend','<section class="ap-section"><h3>Photos</h3><div data-content-photos></div></section>');await mountAdminPhotoManager(root.querySelector('[data-content-photos]'),ui,{purpose:upcoming?'upcoming':'announcement',[upcoming?'upcoming_id':'announcement_id']:id},{coverId:r.cover_media_id,label:'Content photos'});}return;
  }
  if(['moderation','submissions','gallery'].includes(view))return mountAdminWork(ui,{boot,view,id,draw,workCursor});
- if(view==='settings'&&boot.owner)return mountWelcomeSettings({...ui,draw});
+ if(view==='settings'&&boot.owner){
+  try{return await mountWelcomeSettings({...ui,draw});}
+  catch(error){
+   if(!ui.isCurrent())return;
+   draw(heading('Academy appearance','Choose the picture visitors see before logging in.')+
+    empty('The welcome picture settings could not load.','Your current picture is unchanged.')+
+    button('Try again','retry-appearance',true));
+   root.querySelector('[data-action=retry-appearance]').onclick=refresh;
+  }
+ }
  if(['inbox','messages'].includes(view)){
   const queueHTML=staffInboxSummary(await staffAttention(ui,boot));
   if(!ui.isCurrent())return;
