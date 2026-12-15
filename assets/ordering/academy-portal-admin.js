@@ -28,7 +28,9 @@ export async function mountAcademyAdmin(ui){
    ['Operations',[['analytics','Analytics'],['backup','Backup'],['settings','Academy appearance']]],
   ],
  }:{primary:['inbox','classes','submissions','moderation'],groups:[['Teaching',[['inbox','Instructor Inbox'],['classes','My Classes'],['submissions','Student Submissions'],['moderation','Gallery Moderation']]]]};
- const draw=body=>shell(`${heading('TLB Academy',boot.owner?'Academy administration':'Your instructor workspace')}<section class="ap-admin-content">${body}</section>`,view==='booking'?'bookings':view,{navigation});
+ const draw=body=>view==='class-analytics'&&boot.owner
+  ?shell(body,view,{navigation,focus:'class-analytics'})
+  :shell(`${heading('TLB Academy',boot.owner?'Academy administration':'Your instructor workspace')}<section class="ap-admin-content">${body}</section>`,view==='booking'?'bookings':view,{navigation});
  const rows=(heads,rows)=>`<div class="ap-table-wrap"><table class="ap-table"><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
  const form=(body,submit='Save changes')=>`<form class="ap-form">${body}<button type="submit" class="ap-button">${submit}</button></form>`;
  const lines=s=>String(s||'').split('\n').map(v=>v.trim()).filter(Boolean);
@@ -56,7 +58,7 @@ export async function mountAcademyAdmin(ui){
  const photoInput=()=>`<label>Photo (optional)<input name="photo" type="file" accept="${productImageAccept}"></label>`;
  if(view==='thread')return ui.showThread(id,navigation);
  if(boot.owner&&['bookings','booking','class-analytics'].includes(view)){
-  const {mountClassBookings}=await import('./academy-bookings.js?v=group-guardians-1');
+  const {mountClassBookings}=await import('./academy-bookings.js?v=class-analytics-1');
   if(ui.isCurrent())return mountClassBookings(ui,{view,id,draw,refresh});
   return;
  }

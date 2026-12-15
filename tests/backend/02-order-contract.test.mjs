@@ -5,6 +5,8 @@ import { makeHarness } from './helpers.mjs';
 export default async function ({ db, check, state }) {
   const h = await makeHarness(db);
   state.harness = h;
+  // The newsletter upgrade suites replay constraints from before operational alerts.
+  state.currentOutboxCheck = await h.scalar("select pg_get_constraintdef(oid) from pg_constraint where conrelid='tlb.outbox'::regclass and conname='outbox_order_reference'");
   const { api, ids, item, checkout, fixture, inventory, action, proof, remaining, order } = h;
 
   await check('live backend starts empty, paused, and with private owner settings omitted', async () => {
@@ -27,6 +29,20 @@ export default async function ({ db, check, state }) {
     payment_instructions: 'QA fixture instructions', owner_email: 'owner@example.test',
     contact_email: 'owner@example.test', site_url: 'https://example.test',
   } }, ids.owner);
+  await check('initial payment instructions queue one private owner alert and can be acknowledged', async () => {
+    const [alert] = await h.service('claim_emails', {limit:1});
+    const claim = {id:alert.id,lease_token:alert.lease_token};
+    const message = await h.service('prepare_email', claim);
+    assert.equal(message.to_email,'owner@example.test');
+    assert.equal(message.payload.channel,'payment_settings');
+    assert.equal(message.payload.instructions,true);
+    assert.equal(message.payload.actor,'self');
+    assert.doesNotMatch(JSON.stringify(message.payload),/QA fixture instructions/);
+    await h.service('email_sent',{...claim,provider_id:'QA-owner-alert'});
+    // Later upgrade fixtures replay the pre-alert outbox constraint.
+    assert.equal(await h.scalar("select status from tlb.outbox where id=$1",[alert.id]),'sent');
+    await db.query("delete from tlb.outbox where id=$1 and provider_id='QA-owner-alert'",[alert.id]);
+  })();
   await api('save_zone', { zone: { name: 'QA delivery area', localities: ['QA City / QA Barangay'], fee_cents: 1500, active: true } }, ids.owner);
 
   await check('pickup and delivery share explicit per-date inventory; quote holds nothing', async () => {

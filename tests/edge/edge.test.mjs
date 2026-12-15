@@ -62,6 +62,19 @@ test('operational alert and recovery render without order details or private lin
  }
 });
 
+test('payment changes use controlled descriptions, Manila time and masked endings only',()=>{
+ const p={event_type:'operational_alert',channel:'payment_settings',actor:'self',observed_at:'2026-12-14T18:00:00Z',
+   changes:[{position:1,before:'0001',after:'0002',fields:['name','number','<img>']},{position:2,before:'123456789',fields:['disabled']}],
+   shared_note:true,payment_note:'Private instructions',account_name:'Private name',site_url:'https://example.test',order:payload('order_submitted').order};
+ const msg=renderEmail(p);
+ assert.deepEqual(renderEmail(p),msg);
+ for(const body of [msg.html,msg.text]){
+  assert.match(body,/Your owner account/);assert.match(body,/Dec 15, 2026/);assert.match(body,/Manila time/);
+  assert.match(body,/0001 → •••• 0002/);assert.match(body,/Shared payment note changed/);
+  assert.match(body,/hidden from customers/);assert.doesNotMatch(body,/Private|123456789|TLB-TEST|example.test|<img|href=|https:/);
+ }
+});
+
 test('pickup follow-up emails contain the friendly reminder, saved pickup details and private order link', () => {
   const message=payload('pickup_reminder');
   message.order.pickup_address='Saved pickup location';
