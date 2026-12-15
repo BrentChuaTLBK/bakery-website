@@ -1,5 +1,9 @@
 import {bakingLabels,recipeGroupName} from './academy-recipe-fields.js?v=academy-recipe-management-1';
-export function renderBakingRecipe({recipe:r,classInfo:c={},classId,esc,photo,link,preview=false}){
+import {renderBakeTogether,bindBakeTogether,enhanceFullRecipe} from './academy-workspace-bake.js?v=workspace-20261215-1';
+export function renderBakingRecipe(options){
+ const guided=renderBakeTogether(options);
+ if(guided)return guided;
+ const {recipe:r,classInfo:c={},classId,esc,photo,link,preview=false}=options;
  const variants=r.document.variants||[],sections=['Overview','Ingredients','Equipment & brands','Method','Baking settings','Notes & tips'];
  const yieldText=v=>[(String(v.yield?.quantity||'')+' '+String(v.yield?.unit||'')).trim(),v.yield?.pan_size].filter(Boolean).map(esc).join(' · ');
  const component=i=>'data-recipe-component="'+i+'" '+(variants.length>1&&i!==0?'hidden':'');
@@ -17,8 +21,11 @@ export function renderBakingRecipe({recipe:r,classInfo:c={},classId,esc,photo,li
  return (preview?'':'<p class="ap-breadcrumb"><a href="#class/'+esc(classId)+'">← '+esc(c.name||'Back to class')+'</a></p>')+'<article class="ap-recipe ap-baking-view"><header class="ap-recipe-cover"><div class="ap-recipe-cover-copy"><p class="eyebrow">Your student recipe</p><h1>'+esc(r.title)+'</h1><div class="ap-recipe-yields">'+variants.map((v,i)=>'<span '+component(i)+'>'+(variants.length>1?esc(v.name)+' · ':'')+'Yield: '+yieldText(v)+'</span>').join('')+'</div></div>'+((r.media||[]).length?'<button type="button" class="ap-recipe-thumbnail" data-recipe-photo aria-label="See recipe photos">'+photo(r.media[0].id,r.title)+'</button>':'')+'</header>'+picker+'<nav class="ap-tabs ap-recipe-jumps" aria-label="Recipe sections">'+jumps+'</nav><div class="ap-recipe-body"><section id="recipe-section-0" class="ap-recipe-intro" tabindex="-1"><h2 class="ap-sr-only">Overview</h2><p class="ap-copy">'+esc(r.document.description)+'</p>'+(preview?'':'<div class="ap-recipe-support"><span>Instructor: '+esc(c.instructor||'Your assigned instructor')+'</span>'+(c.canAsk?link('Ask '+(c.instructor||'instructor'),'#ask/'+classId+'/'+r.id,true):'')+'</div>')+'</section><div class="ap-cooking-layout" role="group" aria-label="Cooking layout"><button type="button" class="ap-button secondary small" data-cooking-layout="columns" aria-pressed="true">Side by side</button><button type="button" class="ap-button secondary small" data-cooking-layout="stacked" aria-pressed="false">Stacked</button></div><div class="ap-baking-columns"><details class="ap-ingredients-panel" open id="recipe-section-1"><summary><h2>Ingredients</h2><span class="ap-small">Show / hide</span></summary><div>'+ingredientSections+'</div></details><section id="recipe-section-3" class="ap-method-panel" tabindex="-1"><h2>Method</h2>'+methods+'</section></div><section id="recipe-section-2" class="ap-recipe-details" tabindex="-1"><h2>Equipment & brands</h2><div class="ap-grid two">'+equipment+'</div></section><section id="recipe-section-4" class="ap-recipe-details" tabindex="-1"><h2>Baking settings</h2>'+baking+'</section><section id="recipe-section-5" class="ap-recipe-details" tabindex="-1"><h2>Notes & tips</h2><p class="ap-copy">'+esc(r.document.notes||'No additional notes.')+'</p><p class="ap-copy">'+esc(r.document.tips)+'</p></section>'+((r.media||[]).length?'<section class="ap-recipe-details" id="recipe-photos" tabindex="-1"><h2>Recipe photos</h2><div class="ap-grid two">'+r.media.map(m=>photo(m.id,r.title)).join('')+'</div></section>':'')+'</div></article>';
 }
 
-export function bindBakingRecipe(root){
+export function bindBakingRecipe(root,options={}){
  const recipe=root.querySelector('.ap-recipe');
+ for(const event of ['contextmenu','copy','dragstart'])recipe.addEventListener(event,e=>e.preventDefault());
+ if(recipe.classList.contains('awb-guide'))return bindBakeTogether(recipe,options);
+ if(options.userId&&!options.preview)enhanceFullRecipe(recipe,options);
  const more=recipe.querySelector('.ap-recipe-more');
  more?.addEventListener('keydown',event=>{if(event.key==='Escape'){more.open=false;more.querySelector('summary').focus();}});
  recipe.querySelector('[data-recipe-photo]')?.addEventListener('click',()=>{const target=recipe.querySelector('#recipe-photos');target?.scrollIntoView({block:'start'});target?.focus({preventScroll:true});});
@@ -35,5 +42,4 @@ export function bindBakingRecipe(root){
   recipe.querySelector('[data-component-current]').textContent=selected==='all'?'Viewing all components':'Working on: '+button.textContent+' · Component '+(Number(selected)+1)+' of '+(choices.length-1);
   recipe.querySelector('.ap-ingredients-panel').open=true;
  });
- for(const event of ['contextmenu','copy','dragstart'])recipe.addEventListener(event,e=>e.preventDefault());
 }

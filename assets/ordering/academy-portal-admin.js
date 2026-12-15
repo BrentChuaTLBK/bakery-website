@@ -1,7 +1,8 @@
 import {mountAdminAccounts} from './academy-admin-accounts.js?v=academy-approved-comparisons-1';
 import {mountAdminCurriculum} from './academy-admin-curriculum.js?v=academy-approved-comparisons-1';
 import {mountAdminRecipes} from './academy-admin-recipes.js?v=academy-recipe-management-1';
-import {mountAdminWork} from './academy-admin-work.js?v=academy-approved-comparisons-1';
+import {mountAdminWork} from './academy-admin-work.js?v=workspace-20261215-1';
+import {mountStaffOverview,staffAttention,staffInboxSummary} from './academy-workspace-staff.js?v=workspace-20261215-1';
 import {protectAdminEditor} from './academy-admin-editor-state.js?v=academy-approved-comparisons-1';
 import {mountRecipientPicker,recipientReviewMarkup} from './academy-admin-recipients.js?v=academy-approved-comparisons-1';
 import {mountAdminPhotoManager} from './academy-admin-photo-manager.js?v=academy-approved-comparisons-1';
@@ -14,23 +15,24 @@ import {materialSection,mountClassMaterials} from './academy-materials.js?v=acad
 import {mountEmailTemplates} from './academy-email-composer.js?v=academy-approved-comparisons-1';
 export async function mountAcademyAdmin(ui){
  const {api,root,user,shell,notice,heading,empty,field,area,select,check,link,button,esc,date,photo,hydrate,dialog,formSubmit,uploadPhotos,productImageAccept}=ui;
- const boot=await api('admin_bootstrap'),[requestedView,id]=location.hash.slice(1).split('/');
- const view=(!requestedView||(!boot.owner&&requestedView==='overview'))?(boot.owner?'overview':'inbox'):requestedView;
+ const boot=await api('admin_bootstrap'),[requestedView,id,workCursor]=location.hash.slice(1).split('/');
+ const view=requestedView||'overview';
  const navigation=boot.owner?{
-  primary:['overview','accounts','classes','inbox'],
+  primary:['overview','bookings','inbox'],
   groups:[
-   ['Workspace',[['overview','Overview']]],
-   ['People',[['accounts','Accounts / Students'],['instructors','Instructors']]],
-   ['Teaching',[['classes','Classes'],['recipes','Student Recipes']]],
-   ['Class bookings',[['bookings','Bookings & payments'],['class-analytics','Class analytics']]],
-   ['Student work',[['inbox','Instructor Inbox'],['submissions','Student Submissions'],['moderation','Gallery Moderation'],['gallery','Student Gallery']]],
-   ['Communications',[['announcements','Announcements'],['upcoming','Upcoming Classes'],['email','Email'],['newsletter','Newsletter']]],
-   ['Operations',[['analytics','Analytics'],['backup','Backup'],['settings','Academy appearance']]],
+   ['Workspace',[['overview','Overview'],['bookings','Bookings & payments'],['inbox','Inbox'],['moderation','Gallery review']]],
+   ['Teaching',[['classes','Classes'],['recipes','Student recipes'],['accounts','Accounts / Students'],['instructors','Instructors'],['submissions','Student work'],['gallery','Student gallery']]],
+   ['Communications',[['announcements','Announcements'],['upcoming','Upcoming classes'],['email','Class email'],['newsletter','Newsletter']]],
+   ['Manage',[['class-analytics','Class analytics'],['analytics','Academy analytics'],['settings','Academy appearance'],['backup','Backup']]],
   ],
- }:{primary:['inbox','classes','submissions','moderation'],groups:[['Teaching',[['inbox','Instructor Inbox'],['classes','My Classes'],['submissions','Student Submissions'],['moderation','Gallery Moderation']]]]};
+ }:{primary:['overview','inbox','submissions'],groups:[['Workspace',[['overview','Overview'],['inbox','Inbox'],['submissions','Student work'],['moderation','Gallery review'],['classes','My classes']]]]};
+ const active=({booking:'bookings',messages:'inbox'})[view]||view;
  const draw=body=>view==='class-analytics'&&boot.owner
   ?shell(body,view,{navigation,focus:'class-analytics'})
-  :shell(`${heading('TLB Academy',boot.owner?'Academy administration':'Your instructor workspace')}<section class="ap-admin-content">${body}</section>`,view==='booking'?'bookings':view,{navigation});
+  :shell(`<section class="ap-admin-content" data-staff-view="${esc(active)}">${body}</section>`,active,{navigation});
+ if(!boot.owner&&!['overview','inbox','messages','thread','submissions','moderation','classes','gallery'].includes(view)){
+  draw(empty('This section is for the Academy owner.')+link('Open your workspace','#overview'));return;
+ }
  const rows=(heads,rows)=>`<div class="ap-table-wrap"><table class="ap-table"><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
  const form=(body,submit='Save changes')=>`<form class="ap-form">${body}<button type="submit" class="ap-button">${submit}</button></form>`;
  const lines=s=>String(s||'').split('\n').map(v=>v.trim()).filter(Boolean);
@@ -62,10 +64,7 @@ export async function mountAcademyAdmin(ui){
   if(ui.isCurrent())return mountClassBookings(ui,{view,id,draw,refresh});
   return;
  }
- if(view==='overview'){
- const attention=await api('admin_attention');
- draw(`<div class="ap-grid two ap-attention"><a class="ap-attention-card" href="#inbox"><span>Conversations needing a reply</span><strong>${attention.needs_reply}</strong><span>Open Instructor Inbox →</span></a><a class="ap-attention-card" href="#moderation"><span>Gallery posts awaiting review</span><strong>${attention.pending_gallery}</strong><span>Review student work →</span></a></div><div class="ap-metrics">${Object.entries(boot.metrics).filter(([,v])=>v!==null).map(([k,v])=>`<div class="ap-metric"><span class="ap-small ap-muted">${esc(k.replaceAll('_',' '))}</span><strong>${v}</strong></div>`).join('')}</div>${heading('Your teaching kitchen')}<p>Manage evergreen class curricula, support students, and review their creations.</p><div class="ap-actions">${link('Open Instructor Inbox','#inbox')}${link('Review student work','#moderation',true)}</div>`);return;
- }
+ if(view==='overview')return mountStaffOverview(ui,{boot,draw});
  if(view==='classes')return mountAdminCurriculum(ui,{boot,id,draw,rows,form,refresh,saveOnce,thumbnail,photoInput});
  if(view==='accounts')return mountAdminAccounts(ui,{boot,id,draw,rows,form,refresh});
  if(view==='instructors'){
@@ -89,10 +88,11 @@ export async function mountAcademyAdmin(ui){
  formSubmit(editor,async(data,f,submitter)=>{const payload=Object.fromEntries(data);payload.status=submitter?.dataset.publishStatus||payload.status;delete payload.photo;for(const key of ['starts_at','publish_at'])if(payload[key])payload[key]=new Date(payload[key]).toISOString();if(upcoming)payload.products=lines(payload.products);const result=await saveOnce(f,upcoming?'save_upcoming':'save_announcement',{...payload,id:id==='new'?null:id,revision:r.revision});await thumbnail(upcoming?'upcoming':'announcement',result.id,f);contentGuard.markSaved();location.hash=view;});
  if(id!=='new'){root.querySelector('.ap-admin-content').insertAdjacentHTML('beforeend','<section class="ap-section"><h3>Photos</h3><div data-content-photos></div></section>');await mountAdminPhotoManager(root.querySelector('[data-content-photos]'),ui,{purpose:upcoming?'upcoming':'announcement',[upcoming?'upcoming_id':'announcement_id']:id},{coverId:r.cover_media_id,label:'Content photos'});}return;
  }
- if(['moderation','submissions','gallery'].includes(view))return mountAdminWork(ui,{boot,view,id,draw});
+ if(['moderation','submissions','gallery'].includes(view))return mountAdminWork(ui,{boot,view,id,draw,workCursor});
  if(view==='settings'&&boot.owner)return mountWelcomeSettings({...ui,draw});
  if(['inbox','messages'].includes(view)){
-  const attention=await api('instructor_attention');const queueHTML='<div class="ap-instructor-attention"><a href="#inbox"><strong>'+attention.needs_reply+'</strong><span>Conversations need a reply<small>Instructor inbox</small></span></a><a href="#moderation"><strong>'+attention.pending_gallery+'</strong><span>Gallery posts to review<small>Gallery moderation</small></span></a><a href="#submissions/private"><strong>'+attention.private_unseen+'</strong><span>New private submissions<small>Private student work</small></span></a></div>';
+  const queueHTML=staffInboxSummary(await staffAttention(ui,boot));
+  if(!ui.isCurrent())return;
   return mountConversationList({...ui,draw},{admin:true,classes:boot.classes,actorId:user.id,attentionMarkup:queueHTML});
  }
  if(view==='analytics'){const data=await api('analytics');draw(`${heading('Academy analytics')}${rows(['Class','Instructor','Status','Active accounts','Assignments'],data.classes.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(c.instructor)}</td><td>${esc(c.status)}</td><td>${c.active_accounts}</td><td>${c.historical_assignments}</td></tr>`))}<section class="ap-section">${heading('Recent audit activity')}${rows(['Admin','Action','Target','Time'],data.audit.map(a=>`<tr><td>${esc(a.actor_name)}</td><td>${esc(a.action)}</td><td>${esc(a.target_id)}</td><td>${date(a.at)}</td></tr>`))}</section>`);return;}

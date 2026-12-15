@@ -1,3 +1,6 @@
+import {workspaceNavigation,closeMenus,bindWorkspace,classCard,welcomeHeading,bakingHighlight,showRecipeLibrary,bindRecipeBookmark} from './academy-workspace.js?v=workspace-20261215-1';
+import {clearBakeProgress,bindBakeTimer} from './academy-workspace-bake.js?v=workspace-20261215-1';
+import {icon} from './academy-workspace-ui.js?v=workspace-20261215-1';
 import {recentRecipe,rememberRecipe,clearRecentRecipe} from './academy-recent-recipe.js?v=approved-20261002-1';
 import {createPortalMedia} from './academy-media-view.js?v=approved-20261002-1';
 import {mountConversationList,conversationTime,clearConversationMemory} from './academy-conversations.js?v=academy-approved-comparisons-1';
@@ -10,7 +13,7 @@ import {academyErrorMessage} from './academy-errors.js?v=academy-audit-1';
 import {productImageAccept} from './product-image.js?v=approved-20261002-1';
 import {prepareAcademyPhoto} from './academy-photo-prepare.js?v=academy-approved-comparisons-1';
 import {photoTrayMarkup,mountPhotoTray} from './academy-photo-tray.js?v=academy-approved-comparisons-1';
-import {renderBakingRecipe,bindBakingRecipe} from './academy-recipe-view.js?v=academy-recipe-management-1';
+import {renderBakingRecipe,bindBakingRecipe} from './academy-recipe-view.js?v=workspace-20261215-1';
 import {mountAcademyGallery} from './academy-gallery-view.js?v=approved-20261002-1';
 import {createAnnouncementView,createUpcomingView} from './academy-announcement-view.js?v=academy-approved-comparisons-1';
 import {classSearchMarkup,bindClassSearch,enhanceClassDiscovery} from './academy-discovery.js?v=approved-20261002-1';
@@ -54,17 +57,10 @@ function clearMedia(){mediaView.clear();document.querySelectorAll('.ap-dialog').
 function cleanupView(){for(const cleanup of viewCleanups)cleanup();viewCleanups.clear();activeThread=null;galleryController=null;clearMedia();}
 function registerCleanup(fn){viewCleanups.add(fn);}
 function notice(message,error=false){if(!message)return;const n=document.getElementById('ap-notice');if(n){n.hidden=false;n.className='ap-banner'+(error?' error':'');n.textContent=message;n.focus();}}
+document.addEventListener('pointerdown',event=>closeMenus(root,event.target.closest?.('.ap-more')));
+document.addEventListener('focusin',event=>closeMenus(root,event.target.closest?.('.ap-more')));
 function navigation(active,config){
- const enrolled=Boolean(dashboard?.classes?.length);
- const items=[['dashboard','Overview'],['classes','My classes'],['gallery','Student gallery'],['announcements','Announcements'],['upcoming','Upcoming classes'],...(enrolled?[['messages','My messages']]:[]),['preferences','Email preferences']];
- const primary=config?.primary|| (enrolled?['dashboard','classes','gallery','messages']:['dashboard','gallery','upcoming','announcements']);
- const groups=config?.groups||[['',items]];
- const all=groups.flatMap(([,links])=>links),prefix=config?'#':'/academy/dashboard#';
- const navLink=([id,title])=>`<a href="${prefix}${id}" data-nav-id="${id}" ${id===active?'aria-current="page"':''}>${esc(title)}</a>`;
- const utilities=`${!config&&(dashboard?.admin||dashboard?.instructor)?'<a href="/academy/admin">Academy admin ↗</a>':config?'<a href="/academy/dashboard">My Academy ↗</a>':''}<a href="/account.html">My TLB account</a><a href="/shop.html">Back to the kitchen ↗</a><button class="ap-button secondary" data-action="signout">Sign out</button>`;
- return {key:JSON.stringify([user?.id,groups,primary,Boolean(config),dashboard?.admin,dashboard?.instructor]),
-  desktop:`${brand}<nav class="ap-nav" aria-label="${config?'Academy workspace':'Academy'}">${groups.map(([name,links])=>`<div class="ap-nav-group">${name?`<p>${esc(name)}</p>`:''}${links.map(navLink).join('')}</div>`).join('')}</nav><div class="ap-sidebar-bottom">${utilities}</div>`,
-  mobile:`<div class="ap-mobile-brand">${brand}<a class="ap-pill" href="/account.html">My account</a></div><nav class="ap-mobile-nav" aria-label="${config?'Academy workspace':'Academy'}">${primary.map(id=>all.find(item=>item[0]===id)).filter(Boolean).map(navLink).join('')}<details class="ap-more"><summary>More</summary><div class="ap-more-links">${all.filter(([id])=>!primary.includes(id)).map(navLink).join('')}${utilities}</div></details></nav>`};
+ return workspaceNavigation({user,dashboard,active,config,esc});
 }
 let chromeKey='';
 function focusPageStart(target){
@@ -73,15 +69,37 @@ function focusPageStart(target){
 }
 function shell(content,active='dashboard',config={}){
  cleanupView();root.setAttribute('aria-busy','false');root.dataset.layout=config.focus||'';root.dataset.workspace=isAdmin?'admin':'student';
- const nav=navigation(active,config.navigation);
+ if(active==='family'&&['schedule','payments'].includes(location.hash.split('/')[1]))active+='/'+location.hash.split('/')[1];
+ root.dataset.section=active;
+ const nav=navigation(active,config.navigation);closeMenus(root);
  if(!root.querySelector('#ap-page-content')){
-  root.innerHTML='<a class="ap-skip" href="#ap-page-content">Skip to content</a><aside class="ap-sidebar"></aside><header class="ap-mobile-header"></header><main class="ap-main"><div class="ap-top"><span>YOUR LITTLE CORNER OF THE ACADEMY</span><a class="ap-pill" href="/account.html">My account ↗</a></div><div id="ap-route-progress" class="ap-route-progress" role="status" hidden>Opening Academy…</div><div id="ap-notice" role="status" tabindex="-1" hidden></div><div id="ap-page-content" tabindex="-1"></div></main>';
+  root.innerHTML='<a class="ap-skip" href="#ap-page-content">Skip to content</a><aside class="ap-sidebar"></aside><header class="ap-mobile-header"></header><main class="ap-main"><div class="ap-top"></div><div id="ap-route-progress" class="ap-route-progress" role="status" hidden>Opening Academy…</div><div id="ap-notice" role="status" tabindex="-1" hidden></div><div id="ap-page-content" tabindex="-1"></div></main>';
   root.querySelector('.ap-skip').onclick=event=>{event.preventDefault();focusPageStart(root.querySelector('#ap-page-content'));};
   chromeKey='';
  }
  if(chromeKey!==nav.key){
   root.querySelector('.ap-sidebar').innerHTML=nav.desktop;root.querySelector('.ap-mobile-header').innerHTML=nav.mobile;chromeKey=nav.key;
-  root.querySelectorAll('[data-action=signout]').forEach(b=>b.onclick=async()=>{for(const entry of [...beforeLeave])if(!await entry.check())return;clearRecentRecipe(user?.id);clearConversationMemory(user?.id);generation++;galleryMemory=null;cleanupView();studentDrafts.clear();root.innerHTML='';await auth.signOut();location.href='/academy/dashboard';});
+  bindWorkspace(root);
+  if(isAdmin&&config.navigation){
+   const top=root.querySelector('.ap-top');
+   const today=new Intl.DateTimeFormat('en-PH',{dateStyle:'full',timeZone:'Asia/Manila'}).format(new Date());
+   top.innerHTML='<span>'+icon('CalendarDays',18)+esc(today)+'</span><button type="button" class="aw-find">'+icon('Search',17)+'Search workspace</button>';
+   top.querySelector('button').onclick=()=>{
+    const links=root.querySelector('.ap-sidebar .ap-nav').cloneNode(true);
+    const d=dialog('Search workspace','<label class="aw-search">'+icon('Search',18)+'<input type="search" aria-label="Search workspace" placeholder="Find a tool"></label><p hidden>No matches. Try another search.</p>');
+    d.classList.add('aw-find-dialog');d.append(links);
+    const input=d.querySelector('input');
+    input.oninput=()=>{
+     const q=input.value.trim().toLowerCase();
+     for(const a of links.querySelectorAll('a'))a.hidden=!a.textContent.toLowerCase().includes(q);
+     for(const group of links.children)group.hidden=!group.querySelector('a:not([hidden])');
+     d.querySelector('p').hidden=!!links.querySelector('a:not([hidden])');
+    };
+    links.onclick=e=>{if(e.target.closest('a'))d.close()};
+    input.focus();
+   };
+  }
+  root.querySelectorAll('[data-action=signout]').forEach(b=>b.onclick=async()=>{for(const entry of [...beforeLeave])if(!await entry.check())return;clearRecentRecipe(user?.id);clearConversationMemory(user?.id);clearBakeProgress();generation++;galleryMemory=null;cleanupView();studentDrafts.clear();root.innerHTML='';await auth.signOut();location.href='/academy/dashboard';});
   root.querySelectorAll('.ap-more a').forEach(a=>a.addEventListener('click',()=>a.closest('details').open=false));
   root.querySelectorAll('.ap-more').forEach(more=>more.addEventListener('keydown',event=>{if(event.key==='Escape'){more.open=false;more.querySelector('summary').focus();}}));
  }
@@ -89,6 +107,7 @@ function shell(content,active='dashboard',config={}){
  const page=root.querySelector('#ap-page-content');page.inert=false;page.innerHTML=content;
  root.querySelector('#ap-notice').hidden=true;root.querySelector('#ap-route-progress').hidden=true;
  hydrate(page);
+ if(!isAdmin)bindBakeTimer(root,user.id,registerCleanup);
  if(pendingNotice){const flash=pendingNotice;if(flash.actor!==user?.id)pendingNotice=null;else if(location.hash===flash.hash){pendingNotice=null;notice(flash.text);if(flash.next){const next=document.createElement('button');next.type='button';next.className='ap-button secondary small ap-confirmation-next';next.textContent=flash.next.submission?'View your submission':'Continue conversation';next.onclick=()=>root.querySelector(flash.next.submission?'[data-submission="'+flash.next.submission+'"]':'[data-action=composer]')?.click();root.querySelector('#ap-notice').append(next);}}}
 }
 function showLoading(){
@@ -126,7 +145,9 @@ function formSubmit(form,handler){
  });
 }
 
-function classCards(classes){return classes.length?`<div class="ap-grid two ap-class-grid">${classes.map(c=>`<article class="ap-card ap-class-card"><a class="ap-class-image-link" href="#class/${esc(c.id)}" aria-label="Open ${esc(c.name)}">${photo(c.thumbnail_id,c.name)}</a><div class="ap-card-content"><p class="ap-category">${c.module_count?c.module_count+' modules · your class':'Materials coming soon'}</p><h3><a href="#class/${esc(c.id)}">${esc(c.name)}</a></h3>${c.products?.length?'<p class="ap-class-products">'+c.products.slice(0,2).map(esc).join(' · ')+'</p>':''}<p class="ap-small ap-muted">Instructor: ${esc(c.instructor||'To be assigned')}</p><p class="ap-class-description">${esc(c.description)}</p><div class="ap-actions">${link('Open class',`#class/${c.id}`)}${c.recipe_shortcut?`<a class="ap-link" href="#recipe/${c.id}/${c.recipe_shortcut.id}">${esc(c.recipe_shortcut.title)} →</a>`:''}</div>${c.unread&&c.reply_thread_id?`<a class="ap-reply-link" href="#thread/${c.reply_thread_id}">${c.unread} new ${c.unread===1?'reply':'replies'} from ${esc(c.instructor||'your instructor')} · Read reply →</a>`:''}</div></article>`).join('')}</div>`:empty("You don't have any Academy classes linked to your account yet.",'Explore upcoming workshops, Academy updates, and what our students are baking.');}
+function classCards(classes,compact=false){
+ return classes.length?'<div class="ap-grid two ap-class-grid">'+classes.map(c=>classCard(c,{esc,photo,compact})).join('')+'</div>':empty("You don't have any Academy classes linked to your account yet.",'Explore upcoming workshops, Academy updates, and what our students are baking.');
+}
 function replyCards(classes){const unread=classes.filter(c=>c.unread&&c.reply_thread_id);return unread.length?`<section class="ap-reply-summary" aria-label="New instructor replies"><div><p class="ap-category">From your instructors</p><h2>${unread.reduce((sum,c)=>sum+Number(c.unread),0)} new ${unread.reduce((sum,c)=>sum+Number(c.unread),0)===1?'reply':'replies'}</h2></div><div>${unread.map(c=>`<a href="#thread/${c.reply_thread_id}">${esc(c.instructor||'Your instructor')} · ${esc(c.name)} · Read reply →</a>`).join('')}</div></section>`:'';}
 function galleryCards(posts){return posts.length?`<div class="ap-grid gallery">${posts.map(p=>`<article class="ap-card"><button class="ap-gallery-open" data-post="${p.id}" aria-label="View ${esc(p.title)}">${photo(p.media[0]?.id,p.title)}${p.media.length>1?`<span class="ap-photo-count">${p.media.length} photos</span>`:''}</button><div class="ap-card-content"><p class="ap-category">${esc(p.category)}</p><h3>${esc(p.title)}</h3><p class="ap-small ap-muted">Made in: ${esc(p.class_name)}</p><p class="ap-small">Shared by ${esc(p.display_name)}</p></div></article>`).join('')}</div>`:empty('The gallery is warming up.','Approved student creations will appear here, from every Academy class.');}
 function bindGallery(){root.querySelectorAll('[data-post]').forEach(b=>b.onclick=()=>{history.pushState({academyGalleryParent:location.hash||'#dashboard'},'','#gallery/'+b.dataset.post);route();});}
@@ -147,9 +168,17 @@ function bindGalleryShare(){
  action.onclick=()=>{const classes=dashboard.classes.filter(c=>c.sharing_enabled!==false);if(classes.length===1){focusNextRoute=true;location.hash='#share/'+encodeURIComponent(classes[0].id);return;}if(!classes.length){focusNextRoute=true;location.hash='#upcoming';return;}const picker=dialog('Choose your class',`<p>Choose the class for your creation. You’ll choose who can see it in the next step.</p><div class="ap-actions">${classes.map(c=>`<button type="button" class="ap-button secondary" data-share-class="${esc(c.id)}">${esc(c.name)}</button>`).join('')}</div>`);picker.querySelectorAll('[data-share-class]').forEach(b=>b.onclick=()=>{picker.close();focusNextRoute=true;location.hash='#share/'+encodeURIComponent(b.dataset.shareClass);});};
 }
 async function continueRecipeMarkup(){
- const recent=recentRecipe(user.id);if(!recent)return '';
- const c=dashboard.classes.find(c=>c.id===recent.classId);if(!c){clearRecentRecipe(user.id);return '';}
- try{const recipe=await api('recipe',{class_id:recent.classId,id:recent.recipeId});return `<section class="ap-section ap-continue-recipe" aria-label="Continue your last recipe"><article class="ap-card"><div class="ap-card-content"><p class="ap-category">Continue your last recipe</p><h2>${esc(recipe.title)}</h2><p class="ap-small ap-muted">${esc(c.name)}</p><div class="ap-actions">${link('Continue recipe →',`#recipe/${recent.classId}/${recent.recipeId}`)}</div></div></article></section>`;}catch(error){if(error.code==='ACADEMY_STALE')throw error;if(['42501','23503','22P02','P0002'].includes(error.code)||/not available|not found|not assigned|access denied/i.test(error.message||''))clearRecentRecipe(user.id);return '';}
+ const recent=recentRecipe(user.id);
+ if(!recent)return null;
+ if(!dashboard.classes.some(c=>c.id===recent.classId)){clearRecentRecipe(user.id);return null}
+ try{
+  const recipe=await api('recipe',{class_id:recent.classId,id:recent.recipeId});
+  return {recipe,recent};
+ }catch(error){
+  if(error.code==='ACADEMY_STALE')throw error;
+  if(['42501','23503','22P02','P0002'].includes(error.code)||/not available|not found|not assigned|access denied/i.test(error.message||''))clearRecentRecipe(user.id);
+  return null;
+ }
 }
 async function showClass(id){
  const c=await api('class',{id});c.id=id;
@@ -162,10 +191,13 @@ async function showClass(id){
  void mountClassMaterials(root.querySelector('[data-class-materials]'),{api,esc,dialog,formSubmit,registerCleanup},id);
  root.querySelectorAll('[data-submission]').forEach(b=>b.onclick=async()=>{try{const s=await api('submission',{id:b.dataset.submission});const preview=dialog(s.title,'<p>'+esc(s.visibility==='instructor'?'Private to instructor':s.moderation)+'</p><p class="ap-copy">'+esc(s.caption)+'</p><div class="ap-grid two">'+s.media.map(m=>photo(m.id,s.title)).join('')+'</div>');inspectPhotos(preview);}catch(e){notice(academyErrorMessage(e),true);}});
 }
-async function showRecipe(classId,id){
+async function showRecipe(classId,id,guided){
  const [recipe,classInfo]=await Promise.all([api('recipe',{class_id:classId,id}),api('class',{id:classId})]);
  classInfo.canAsk=dashboard.classes.some(c=>c.id===classId);
- shell(renderBakingRecipe({recipe,classInfo,classId,esc,photo,link}),'classes',{focus:'recipe'});bindBakingRecipe(root);
+ const opts={recipe,classInfo,classId,esc,photo,link,userId:user.id,guided,registerCleanup};
+ shell(renderBakingRecipe(opts),'recipes',{focus:'recipe'});
+ bindBakingRecipe(root,opts);
+ if(classInfo.canAsk)bindRecipeBookmark(root,user.id,classId,id,recipe.title,esc);
  if(classInfo.canAsk)rememberRecipe(user.id,classId,id);
 }
 
@@ -192,12 +224,15 @@ async function showCompose(classId,kind,recipeId){
  const matches=categories.filter(category=>categoryPatterns[category]&&products.some(product=>categoryPatterns[category].test(String(product))));
  const category=matches.length===1?matches[0]:'Other';
  const contextFields=`<div class="ap-row">${select('Related module','module_id',[['','Class in general'],...c.modules.map(m=>[m.id,m.name])],related?.module_id)}${select('Related recipe','recipe_id',[['','No specific recipe'],...c.recipes.map(r=>[r.id,r.title])],related?.id)}</div>`;
- shell(`<p class="ap-breadcrumb"><a href="#class/${classId}">← ${esc(c.name)}</a></p>${heading(sharing?'Share what you made':`${kind==='ask'?'Ask':'Contact Instructor —'} ${c.instructor}`,sharing?'Your bake, your choice of audience.':'A little help with your next bake.')}<form class="ap-form ap-student-compose" id="ap-compose"><div class="ap-compose-context ${contextPhoto?'ap-question-context':''}">${contextPhoto?photo(contextPhoto,related.title,'ap-photo ap-question-context-photo'):''}<div><p class="ap-category">${esc(c.name)}</p><p><strong>${related?esc(related.title):'With '+esc(c.instructor)}</strong></p>${related?'<button type="button" class="ap-context-edit" data-edit-context>Change subject or recipe</button>':''}</div></div>${sharing?trayMarkup+field('Product / title','title','','text',true)+area('Caption (optional)','body')+select('Product category (optional)','category',categories.map(v=>[v,v]),category):area('Message','body')+trayMarkup}${sharing?`<fieldset class="ap-audiences"><legend>Who can see this?</legend>${c.gallery_enabled?`<label class="ap-audience"><input type="radio" name="visibility" value="gallery" checked><span><strong>Share to Academy Gallery</strong><small>All signed-in TLB accounts can see this ${c.require_approval?'after instructor/admin approval':'when submitted'}.</small></span></label>`:''}<label class="ap-audience"><input type="radio" name="visibility" value="instructor" ${c.gallery_enabled?'':'checked'}><span><strong>Private to Instructor — ${esc(c.instructor)}</strong><small>Only you, ${esc(c.instructor)}, and authorized Academy Admin can see this.</small></span></label></fieldset><div data-gallery-name>${check('Show my safe display name in the gallery','show_name',true)}</div><details class="ap-optional-context"><summary>Related class details (optional)</summary>${contextFields}</details>`:`<details class="ap-optional-context" ${related?'':'open'}><summary>Subject & class details</summary>${field('Subject','title',related?('Question about '+related.title).slice(0,160):'','text',true)}${contextFields}</details>`}<div class="ap-upload-list"></div><div class="ap-compose-end"><p class="ap-small" id="ap-visibility"></p><button class="ap-button" type="submit">${sharing?'Submit your creation':'Send private message'}</button><button type="button" class="ap-button secondary" data-cancel-upload hidden>Cancel upload & edit</button></div></form>`,'classes');
+ shell(`<p class="ap-breadcrumb"><a href="#class/${classId}">← ${esc(c.name)}</a></p>${heading(sharing?'Share what you made':`${kind==='ask'?'Ask':'Contact Instructor —'} ${c.instructor}`,sharing?'Your bake, your choice of audience.':'A little help with your next bake.')}<form class="ap-form ap-student-compose" id="ap-compose"><div class="ap-compose-context ${contextPhoto?'ap-question-context':''}">${contextPhoto?photo(contextPhoto,related.title,'ap-photo ap-question-context-photo'):''}<div><p class="ap-category">${esc(c.name)}</p><p><strong>${related?esc(related.title):'With '+esc(c.instructor)}</strong></p>${related?'<button type="button" class="ap-context-edit" data-edit-context>Change subject or recipe</button>':''}</div></div>${sharing?trayMarkup+field('Product / title','title','','text',true)+area('Caption (optional)','body')+select('Product category (optional)','category',categories.map(v=>[v,v]),category):area('Message','body')+trayMarkup}${sharing?`<fieldset class="ap-audiences"><legend>Who can see this?</legend>${c.gallery_enabled?`<label class="ap-audience"><input type="radio" name="visibility" value="gallery"><span><strong>Share to Academy Gallery</strong><small>All signed-in TLB accounts can see this ${c.require_approval?'after instructor/admin approval':'when submitted'}.</small></span></label>`:''}<label class="ap-audience"><input type="radio" name="visibility" value="instructor" checked><span><strong>Private to Instructor — ${esc(c.instructor)}</strong><small>Only you, ${esc(c.instructor)}, and authorized Academy Admin can see this.</small></span></label></fieldset><div data-gallery-name><p>Choose a photo of your bake without faces, school names or addresses. Check the photo and caption together before sharing.</p>${check('Show my safe display name in the gallery','show_name',false)}${check('A grown-up and I checked this post and agree to share it with everyone signed in to TLB.','family_review',false)}</div><details class="ap-optional-context"><summary>Related class details (optional)</summary>${contextFields}</details>`:`<details class="ap-optional-context" ${related?'':'open'}><summary>Subject & class details</summary>${field('Subject','title',related?('Question about '+related.title).slice(0,160):'','text',true)}${contextFields}</details>`}<div class="ap-upload-list"></div><div class="ap-compose-end"><p class="ap-small" id="ap-visibility"></p><button class="ap-button" type="submit">${sharing?'Submit your creation':'Send private message'}</button><button type="button" class="ap-button secondary" data-cancel-upload hidden>Cancel upload & edit</button></div></form>`,'classes');
  const form=root.querySelector('#ap-compose');let draftState;
- const tray=mountPhotoTray(form,{preparePhoto,required:sharing,esc,onChange:()=>draftState?.changed()});
+ const resetReview=()=>{if(sharing&&form.elements.family_review&&!form.elements.family_review.disabled)form.elements.family_review.checked=false;};
+ const tray=mountPhotoTray(form,{preparePhoto,required:sharing,esc,onChange:()=>{resetReview();draftState?.changed()}});
+ if(sharing)form.addEventListener('input',event=>{if(event.target.name!=='family_review')resetReview()});
  let requestKey=remembered?.upload?.requestKey||crypto.randomUUID(),draft=remembered?.upload?.draft||null,attempt=remembered?.upload?.attempt||null,finishedFiles=remembered?.upload?.finishedFiles||0,savedFiles=remembered?.upload?.savedFiles||null,submittedVisibility=remembered?.upload?.submittedVisibility||null,sending=false;
  restoreDraftFields(form,remembered);tray.restore?.(remembered?.files||[]);
- const visibility=()=>{const audience=sharing?form.elements.visibility.value:'instructor';form.querySelector('#ap-visibility').textContent=audience==='gallery'?`Visible to all signed-in TLB accounts ${c.require_approval?'after instructor/admin approval':'when submitted'}.`:`Only you, ${c.instructor}, and authorized Academy Admin can see your ${sharing?'creation':'message and photos'}.`;if(sharing){form.querySelector('[data-gallery-name]').hidden=audience!=='gallery';form.elements.show_name.disabled=audience!=='gallery'||Boolean(draft||attempt);}};
+ if(sharing&&!draft&&!attempt)resetReview();
+ const visibility=()=>{const audience=sharing?form.elements.visibility.value:'instructor';form.querySelector('#ap-visibility').textContent=audience==='gallery'?`Visible to all signed-in TLB accounts ${c.require_approval?'after instructor/admin approval':'when submitted'}.`:`Only you, ${c.instructor}, and authorized Academy Admin can see your ${sharing?'creation':'message and photos'}.`;if(sharing){form.querySelector('[data-gallery-name]').hidden=audience!=='gallery';form.elements.show_name.disabled=audience!=='gallery'||Boolean(draft||attempt);form.elements.family_review.disabled=form.elements.show_name.disabled;form.elements.family_review.required=audience==='gallery'&&!draft&&!attempt;}};
  const lock=()=>{[...form.elements].filter(e=>e.tagName!=='BUTTON').forEach(e=>e.disabled=true);tray.lock();};if(draft||attempt){lock();restoreUploadProgress(form,savedFiles,finishedFiles);}
  const cancel=form.querySelector('[data-cancel-upload]'),syncCancel=()=>{cancel.hidden=!draft&&!attempt;cancel.disabled=sending;cancel.textContent=savedFiles?.length?'Cancel upload & edit':'Cancel draft & edit';};syncCancel();
  draftState=keepFormDraft(form,tray,key,()=>({requestKey,draft,attempt,finishedFiles,savedFiles,submittedVisibility}));registerCleanup(()=>tray.dispose());
@@ -211,6 +246,7 @@ async function showCompose(classId,kind,recipeId){
  formSubmit(form,async data=>{
   sending=true;syncCancel();try{
    const body=String(data.get('body')||'').trim();if(!draft&&!attempt&&!sharing&&!body)throw Object.assign(new Error('Write your message.'),{field:'body'});
+   if(sharing&&!draft&&!attempt&&data.get('visibility')==='gallery'&&!data.has('family_review'))throw Object.assign(new Error('Review this post with a grown-up first.'),{field:'family_review'});
    const files=savedFiles||await tray.files();
    if(!draft&&!attempt){submittedVisibility=data.get('visibility');attempt=Object.freeze({idempotency_key:requestKey,class_id:classId,title:data.get('title'),subject:data.get('title'),body,caption:body,category:data.get('category')||'Other',visibility:data.get('visibility'),show_name:sharing&&data.get('visibility')==='gallery'&&data.has('show_name'),module_id:data.get('module_id'),recipe_id:data.get('recipe_id'),type:kind==='ask'?'question':'message'});savedFiles=files;lock();draftState.capture();}
    if(!draft)await recoverDraft();
@@ -227,7 +263,8 @@ async function showThread(id,adminNavigation){
  let thread=await api('thread',{id,mark_read:false});const key=user.id+':reply:'+id,remembered=draftFor(key),actor=user.id;
  const messageMarkup=messages=>messages.map(m=>`<article class="ap-message ${m.mine?'mine':''}" data-message-id="${m.id}" tabindex="-1"><p class="ap-small"><strong>${esc(m.sender)}</strong> · ${conversationTime(m.created_at,esc)}</p><p class="ap-copy">${esc(m.body)}</p><div class="ap-grid ${m.media.length===1?'ap-single-attachment':''}">${m.media.map(p=>photo(p.id,'Private question attachment')).join('')}</div></article>`).join('');
  shell(`<p class="ap-breadcrumb"><a href="#${isAdmin?'inbox':'messages'}">← Conversations</a></p>${heading(thread.subject,`${thread.class_name} · ${thread.instructor}`)}${isAdmin?'':'<details class="ap-thread-context-details"><summary>Recipe & class details</summary>'}<dl class="ap-context-strip ap-thread-context"><div><dt>Student</dt><dd>${esc(thread.account_name)}</dd></div><div><dt>Class</dt><dd>${esc(thread.class_name)}</dd></div>${thread.module_name?'<div><dt>Module</dt><dd>'+esc(thread.module_name)+'</dd></div>':''}${thread.recipe_title?'<div><dt>Recipe</dt><dd><a href="/academy/dashboard#recipe/'+esc(thread.class_id)+'/'+esc(thread.recipe_id)+'">'+esc(thread.recipe_title)+'</a></dd></div>':''}</dl>${isAdmin?'':'</details>'}<div class="ap-thread-tools"><p class="ap-small ap-muted" data-thread-state>Private conversation · ${thread.resolved?'Resolved':'Open'}</p>${isAdmin?button(thread.resolved?'Reopen conversation':'Mark resolved','resolve',true):''}${button('Jump to latest','latest',true)}${button('Write a reply','composer',true)}</div><div class="ap-new-reply" hidden role="status"><span>A new reply is ready.</span>${button('Show new reply','new-reply')}</div><div id="ap-thread-messages">${messageMarkup(thread.messages)}</div><section class="ap-reply-composer" aria-labelledby="ap-reply-title"><h2 id="ap-reply-title">Continue the conversation</h2><form class="ap-form" id="ap-thread-form"><label>Your reply<textarea name="body" required maxlength="10000"></textarea></label>${photoTrayMarkup({label:'Optional photos',accept:productImageAccept},esc)}<div class="ap-upload-list"></div><button type="submit" class="ap-button">Send reply</button><button type="button" class="ap-button secondary" data-cancel-upload hidden>Cancel upload & edit</button></form></section>`,isAdmin?'inbox':'messages',{navigation:adminNavigation});
- const form=root.querySelector('#ap-thread-form'),messages=root.querySelector('#ap-thread-messages'),banner=root.querySelector('.ap-new-reply');let draftState;const tray=mountPhotoTray(form,{preparePhoto,esc,onChange:()=>draftState?.changed()});restoreDraftFields(form,remembered);tray.restore?.(remembered?.files||[]);inspectPhotos(messages);
+ const form=root.querySelector('#ap-thread-form'),messages=root.querySelector('#ap-thread-messages'),banner=root.querySelector('.ap-new-reply');let draftState;const tray=mountPhotoTray(form,{preparePhoto,esc,onChange:()=>draftState?.changed()});restoreDraftFields(form,remembered);tray.restore?.(remembered?.files||[]);
+ inspectPhotos(messages);
  const latest=()=>{const last=messages.lastElementChild;last?.scrollIntoView({block:'center'});last?.focus({preventScroll:true});};
  const state={id,last:thread.messages.at(-1)?.id};activeThread=state;
  const liveStatus=document.createElement('span');liveStatus.className='ap-small ap-muted';liveStatus.dataset.liveStatus='';liveStatus.textContent='Updates automatically';root.querySelector('.ap-thread-tools').append(liveStatus);
@@ -294,16 +331,20 @@ async function preferences(){
 function gate(){
  cleanupView();root.setAttribute('aria-busy','false');root.dataset.layout='guest';chromeKey='';
  const fallback=academyWelcomeDefaultPhoto,epoch=generation;
- root.innerHTML=`<main class="ap-login">${brand}<section class="ap-hero ap-welcome-hero"><div><p class="eyebrow">Something good starts here</p><h1>Your next bake starts here.</h1><p>Welcome to TLB Academy — a place to learn, bake, and share.</p><div class="ap-actions">${link('Log In','/account.html?next=%2Facademy%2Fdashboard')}${link('Create an Account','/account.html?mode=signup&next=%2Facademy%2Fdashboard',true)}</div><a class="ap-recovery-link" href="/account.html?mode=recover&next=%2Facademy%2Fdashboard">Forgot your password?</a></div><img class="ap-welcome-image" data-welcome-image src="${esc(fallback)}" alt="${esc(academyWelcomeDefaultAlt)}" fetchpriority="high"></section><ul class="ap-gate-benefits"><li><strong>Your classes & recipes</strong><span>Ready when a class is assigned to your TLB account.</span></li><li><strong>Student creations</strong><span>See what everyone has been baking after signing in.</span></li><li><strong>What’s coming next</strong><span>Discover upcoming classes, workshops, and Academy news.</span></li></ul><p class="ap-gate-note">Use your existing TLB account. New accounts can browse the gallery and upcoming classes. Class recipes become available after enrollment.</p><p class="ap-gate-note"><a href="/">← Back to TLB Kitchen</a></p></main>`;
+ root.innerHTML=`<main class="ap-login">${brand}<section class="ap-hero ap-welcome-hero"><div><p class="eyebrow">Something good starts here</p><h1>Welcome to TLB Academy</h1><p>Learn, bake and share with your family.</p><div class="ap-actions">${link('Log In','/account.html?next=%2Facademy%2Fdashboard')}${link('Create an Account','/account.html?mode=signup&next=%2Facademy%2Fdashboard',true)}</div><a class="ap-recovery-link" href="/account.html?mode=recover&next=%2Facademy%2Fdashboard">Forgot your password?</a></div><img class="ap-welcome-image" data-welcome-image src="${esc(fallback)}" alt="${esc(academyWelcomeDefaultAlt)}" fetchpriority="high"></section><ul class="ap-gate-benefits"><li><strong>Your classes & recipes</strong><span>Ready when a class is assigned to your TLB account.</span></li><li><strong>Student creations</strong><span>See what everyone has been baking after signing in.</span></li><li><strong>What’s coming next</strong><span>Discover upcoming classes, workshops, and Academy news.</span></li></ul><p class="ap-gate-note">Use your existing TLB account. New accounts can browse the gallery and upcoming classes. Class recipes become available after enrollment.</p><p class="ap-gate-note"><a href="/">← Back to TLB Kitchen</a></p></main>`;
  const image=root.querySelector('[data-welcome-image]');image.onerror=()=>{image.onerror=null;image.src=fallback;image.alt=academyWelcomeDefaultAlt;};
  void rawApi('public_welcome').then(config=>{if(epoch!==generation||user||!image.isConnected)return;const url=config?.photo_path?academyWelcomeImageURL(config.photo_path):'';if(url){image.src=url;image.alt=config.photo_alt||'A bake from TLB Academy';}}).catch(()=>{});
 }
-function renderOverview(continueRecipe){
- const name=String(dashboard.name||'').trim(),firstName=name.split(/\s+/)[0],greeting=!name||/^(tlb(?: member| account| m\.)?|customer|student|account)$/i.test(name)?'Welcome to your Academy.':'Welcome, '+firstName+'.';
- const news=`<section class="ap-section">${heading('Latest from the Academy')}${announcements(dashboard.announcements.slice(0,2))}</section>`;
- const creations=`<section class="ap-section ap-gallery-preview">${heading('What our students are baking','A shared love of making something from scratch.',link('Explore gallery','#gallery',true))}${galleryCards(dashboard.gallery.slice(0,3))}</section>`;
- const upcoming=`<section class="ap-section ap-upcoming-preview">${heading('More good things to learn','',link('View upcoming classes','#upcoming',true))}${upcomingCards(dashboard.upcoming.slice(0,dashboard.classes.length?2:1))}</section>`;
- shell(`<header class="ap-welcome"><p class="ap-category">Your little corner of the Academy</p><h1>${esc(greeting)}</h1><p>Ready for a little time in the kitchen?</p></header>${replyCards(dashboard.classes)}${continueRecipe}<section class="ap-section ap-dashboard-classes">${dashboard.classes.length?heading('My classes','Keep creating, at your own pace.',link('View all','#classes',true))+classCards(dashboard.classes.slice(0,4))+(dashboard.classes.length>4?'<p class="ap-small ap-muted">Showing 4 of '+dashboard.classes.length+' classes</p>':''):'<div class="ap-context-strip"><strong>No classes assigned yet</strong><p>Your class materials will appear here when assigned.</p></div><h2>Make yourself at home</h2><p>Explore what is happening around the Academy.</p><div class="ap-actions">'+link('Find an upcoming class','#upcoming')+link('Explore student creations','#gallery',true)+link('Read Academy updates','#announcements',true)+'</div>'}</section>${dashboard.classes.length?news+creations+upcoming:'<div class="ap-new-student-discovery">'+upcoming+creations+'</div>'+news}`);bindGallery();bindAnnouncements();
+function renderOverview(continued){
+ const classes=dashboard.classes;
+ const focus=bakingHighlight({dashboard,...continued,userId:user.id,esc,photo,replies:replyCards(classes)});
+ const news=`<section class="ap-section">${heading('Academy updates','',link('See all updates','#announcements',true))}${announcements(dashboard.announcements.slice(0,2))}</section>`;
+ const creations=`<section class="ap-section ap-gallery-preview">${heading('From the gallery','',link('Explore gallery','#gallery',true))}${galleryCards(dashboard.gallery.slice(0,3))}</section>`;
+ const upcoming=`<section class="ap-section ap-upcoming-preview">${heading('Upcoming workshops','',link('View upcoming classes','#upcoming',true))}${upcomingCards(dashboard.upcoming.slice(0,classes.length?2:1))}</section>`;
+ const mine=classes.length?heading('My classes','',link('View all','#classes',true))+classCards(classes.slice(0,4),true)+(classes.length>4?'<p class="ap-small ap-muted">Showing 4 of '+classes.length+' classes</p>':''):
+  '<div class="ap-context-strip"><strong>No classes assigned yet</strong><p>Your class materials will appear here when assigned.</p></div><div class="ap-actions">'+link('Explore student creations','#gallery',true)+link('Read Academy updates','#announcements',true)+'</div>';
+ shell(welcomeHeading(dashboard,esc)+focus+'<section class="ap-section ap-dashboard-classes">'+mine+'</section>'+(classes.length?creations+news+upcoming:'<div class="ap-new-student-discovery">'+upcoming+creations+'</div>'+news));
+ bindGallery();bindAnnouncements();
 }
 function routeError(error){
  if(error.code==='ACADEMY_STALE')return;
@@ -315,21 +356,27 @@ async function route(){
  if(displayedHash!==null&&requested!==displayedHash){for(const entry of [...beforeLeave]){if(!await entry.check()){if(attempt===routeAttempt){history.replaceState(history.state,'',location.pathname+location.search+displayedHash);focusNextRoute=false;}return;}if(attempt!==routeAttempt)return;}}
  displayedHash=requested;
  const focusHeading=focusNextRoute;focusNextRoute=false;
- const [rawView,id,recipeId]=location.hash.slice(1).split('/'),view=rawView||'dashboard';
+ const [rawView,id,recipeId,mode]=location.hash.slice(1).split('/'),view=rawView||'dashboard';
  if(!isAdmin&&view==='gallery'&&galleryController&&user){try{await galleryController.navigate(id);}catch(e){routeError(e);}return;}
  const current=++generation;cleanupView();showLoading();
  try{
   await ready;const {data}=await auth.getSession();if(current!==generation)return;
-  const actor=data.session?.user;if(user?.id!==actor?.id){clearRecentRecipe(user?.id);clearConversationMemory(user?.id);galleryMemory=null;studentDrafts.clear();}user=actor;if(!user)return gate();
-  const overviewViews=['dashboard','classes','announcements','upcoming','preferences'];
+  const actor=data.session?.user;if(user?.id!==actor?.id){clearRecentRecipe(user?.id);clearConversationMemory(user?.id);clearBakeProgress();galleryMemory=null;studentDrafts.clear();}user=actor;if(!user)return gate();
+  const overviewViews=['dashboard','classes','announcements','upcoming','preferences','family'];
   if(!isAdmin && view==='preferences'){
    const client=await import('./academy-booking-client.js?v=group-guardians-1');
    if(current!==generation)return;
    await client.academyBookingApi('claim_newsletter').catch(()=>{});
   }
   dashboard=await api(!isAdmin&&overviewViews.includes(view)?'dashboard':'navigation');if(current!==generation)return;
-  if(isAdmin){const {mountAcademyAdmin}=await import('./academy-portal-admin.js?v=class-analytics-1');if(current!==generation)return;return await mountAcademyAdmin({isCurrent:()=>current===generation&&user?.id===actor.id,api,root,user,dashboard,shell,notice,heading,empty,field,area,select,check,options,link,button,esc,date,photo,hydrate,dialog,formSubmit,uploadPhotos,productImageAccept,showThread,announcementView,upcomingView,registerCleanup,registerBeforeLeave,inspectPhotos});}
-  if(view==='class')return await showClass(id);if(view==='recipe')return await showRecipe(id,recipeId);if(['share','ask','contact'].includes(view))return await showCompose(id,view,recipeId);if(view==='gallery')return await showGallery(id);if(view==='messages')return await showThreads();if(view==='thread')return await showThread(id);if(view==='preferences')return await preferences();
+  if(isAdmin){const {mountAcademyAdmin}=await import('./academy-portal-admin.js?v=workspace-20261215-1');if(current!==generation)return;return await mountAcademyAdmin({isCurrent:()=>current===generation&&user?.id===actor.id,api,root,user,dashboard,shell,notice,heading,empty,field,area,select,check,options,link,button,esc,date,photo,hydrate,dialog,formSubmit,uploadPhotos,productImageAccept,showThread,announcementView,upcomingView,registerCleanup,registerBeforeLeave,inspectPhotos});}
+  if(view==='family'){
+   const {showFamily}=await import('./academy-workspace-family.js?v=workspace-20261215-1');
+   if(current!==generation)return;
+   return await showFamily({root,user,dashboard,api,shell,notice,heading,empty,link,button,esc,date,photo,hydrate,dialog,registerCleanup,isCurrent:()=>current===generation,section:id,upcomingCards});
+  }
+  if(view==='recipes')return await showRecipeLibrary({root,dashboard,api,shell,userId:user.id,esc,photo,link,empty,hydrate,isCurrent:()=>current===generation});
+  if(view==='class')return await showClass(id);if(view==='recipe')return await showRecipe(id,recipeId,mode==='bake');if(['share','ask','contact'].includes(view))return await showCompose(id,view,recipeId);if(view==='gallery')return await showGallery(id);if(view==='messages')return await showThreads();if(view==='thread')return await showThread(id);if(view==='preferences')return await preferences();
   if(view==='classes'){shell(`${heading('My classes','Your recipes, notes, and a little guidance along the way.')}${classSearchMarkup(dashboard.classes)}${classCards(dashboard.classes)}`,'classes');bindClassSearch(root);}
   else if(view==='upcoming')shell(`${heading('Coming up in the Academy')}${upcomingCards(dashboard.upcoming)}`,'upcoming');
   else if(view==='announcements'){shell(`${heading('Academy announcements')}${announcements(dashboard.announcements)}`,'announcements');bindAnnouncements();}
@@ -350,12 +397,21 @@ root.addEventListener('click',event=>{
 window.addEventListener('hashchange',route);
 await ready;
 auth?.onAuthStateChange((event,session)=>{
- if(event==='SIGNED_OUT'||(user&&session?.user?.id!==user.id)){clearRecentRecipe(user?.id);clearConversationMemory(user?.id);generation++;dashboard=null;user=null;galleryMemory=null;studentDrafts.clear();cleanupView();gate();}
+ if(event==='SIGNED_OUT'||(user&&session?.user?.id!==user.id)){clearRecentRecipe(user?.id);clearConversationMemory(user?.id);clearBakeProgress();generation++;dashboard=null;user=null;galleryMemory=null;studentDrafts.clear();cleanupView();gate();}
  if(event==='SIGNED_IN'&&!user)setTimeout(route,0);
 });
 let checkingAccess=false;
 async function checkCurrentAccess(){
  const [view,id]=location.hash.slice(1).split('/');
+ if(!checkingAccess&&user&&document.visibilityState!=='hidden'&&view==='recipes'&&!isAdmin){
+  checkingAccess=true;
+  try{
+   const updated=await api('navigation');
+   if(JSON.stringify(updated.classes)!==JSON.stringify(dashboard?.classes))await route();
+  }catch(error){if(error.code!=='ACADEMY_STALE')await route()}
+  finally{checkingAccess=false}
+  return;
+ }
  if(checkingAccess||!user||document.visibilityState==='hidden'||!['class','recipe','share','ask','contact','gallery'].includes(view)||!id)return;
  checkingAccess=true;
  try{
